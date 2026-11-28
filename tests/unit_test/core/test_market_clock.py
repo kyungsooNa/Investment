@@ -422,3 +422,17 @@ def test_get_sleep_seconds_until_market_close_already_closed(market_clock):
          patch.object(market_clock, 'get_market_close_time', return_value=close):
         seconds = market_clock.get_sleep_seconds_until_market_close()
         assert seconds == 0.0 # None이 아니라 0.0을 반환하도록 수정됨
+
+
+def test_regular_session_hhmmss_follows_special_market_hours():
+    """정규장 체결 구간(동시호가 마감 15:30 기준)도 날짜별 임시 거래시간을 따른다."""
+    clock = MarketClock(
+        special_market_hours={
+            "20261119": {"open": "10:00", "close": "16:40"},
+            "20270104": {"open": "10:00"},
+        }
+    )
+
+    assert clock.get_regular_session_hhmmss(dt.datetime(2026, 11, 19)) == ("100000", "163000")
+    assert clock.get_regular_session_hhmmss(dt.datetime(2027, 1, 4)) == ("100000", "153000")
+    assert clock.get_regular_session_hhmmss(dt.datetime(2026, 11, 20)) == ("090000", "153000")

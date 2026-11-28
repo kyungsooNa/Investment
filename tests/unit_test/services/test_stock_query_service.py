@@ -20,6 +20,7 @@ class TestDataHandlers(unittest.IsolatedAsyncioTestCase):
         self.mock_logger = MagicMock()
         self.mock_market_clock = MagicMock()
         self.mock_market_clock.async_sleep = AsyncMock()
+        self.mock_market_clock.get_regular_session_hhmmss.return_value = ("090000", "153000")
         self.mock_indicator_service = AsyncMock()
         self.mock_broker = AsyncMock()
         self.mock_market_data_service = AsyncMock()
@@ -1764,6 +1765,32 @@ class TestDataHandlers(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.mock_market_data_service.get_intraday_minutes_today.call_count, 2)
         # 첫 호출 커서 확인
         self.mock_market_data_service.get_intraday_minutes_today.assert_any_call(stock_code="005930", input_hour_1="153000")
+
+    async def test_get_day_intraday_minutes_list_regular_session_follows_special_market_hours(self):
+        """수능일처럼 개장·마감이 늦춰진 날은 REGULAR 기본 구간도 시계의 당일 구간을 따른다."""
+        self.mock_market_clock.get_current_kst_time.return_value = MagicMock(
+            strftime=MagicMock(return_value="20261119")
+        )
+        self.mock_market_clock.to_hhmmss.side_effect = lambda x: x
+        self.mock_market_clock.get_regular_session_hhmmss.return_value = ("100000", "163000")
+        self.mock_market_data_service.get_intraday_minutes_today.side_effect = [
+            ResCommonResponse(rt_cd="0", msg1="OK", data=[
+                {"stck_cntg_hour": "163000"},
+                {"stck_cntg_hour": "100000"},
+                {"stck_cntg_hour": "095900"},
+            ]),
+            ResCommonResponse(rt_cd="0", msg1="OK", data=[]),
+        ]
+        self.mock_market_clock.dec_minute.return_value = "095800"
+
+        result = await self.stockQueryService.get_day_intraday_minutes_list("005930", session="REGULAR")
+
+        self.mock_market_data_service.get_intraday_minutes_today.assert_any_call(
+            stock_code="005930", input_hour_1="163000"
+        )
+        self.assertEqual([r["stck_cntg_hour"] for r in result], ["100000", "163000"])
+        target = self.mock_market_clock.get_regular_session_hhmmss.call_args.args[0]
+        self.assertEqual(target.strftime("%Y%m%d"), "20261119")
 
     async def test_get_day_intraday_minutes_list_today_with_date_uses_today_api(self):
         """오늘 날짜를 명시해도 모의투자 지원 당일 분봉 API를 사용한다."""

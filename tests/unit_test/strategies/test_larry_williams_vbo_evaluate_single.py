@@ -30,6 +30,20 @@ def _market_clock(hh: int, mm: int):
     fixed_now = KST.localize(datetime(2026, 5, 18, hh, mm, 0))
     mc = MagicMock()
     mc.get_current_kst_time.return_value = fixed_now
+    mc.get_market_open_time.side_effect = lambda target_dt=None: (target_dt or fixed_now).replace(
+        hour=9, minute=0, second=0, microsecond=0
+    )
+    return mc
+
+
+def _delayed_open_clock(hh: int, mm: int):
+    """수능일처럼 10:00 에 개장하는 날의 mock market_clock."""
+    fixed_now = KST.localize(datetime(2026, 11, 19, hh, mm, 0))
+    mc = MagicMock()
+    mc.get_current_kst_time.return_value = fixed_now
+    mc.get_market_open_time.side_effect = lambda target_dt=None: (target_dt or fixed_now).replace(
+        hour=10, minute=0, second=0, microsecond=0
+    )
     return mc
 
 
@@ -108,6 +122,20 @@ async def test_evaluate_single_returns_none_after_entry_cutoff():
 
     sig = await s.evaluate_single("005930", snapshot)
     assert sig is None
+
+
+@pytest.mark.parametrize("hh,mm,expect_signal", [(10, 5, False), (14, 30, True), (15, 1, False)])
+@pytest.mark.asyncio
+async def test_evaluate_single_entry_window_shifts_with_delayed_open(hh, mm, expect_signal):
+    """수능일(10:00 개장)에는 진입 구간도 1시간 늦춰 10:10~15:00 이 된다."""
+    s = _make_strategy(10, 0)
+    s._tm = _delayed_open_clock(hh, mm)
+    _seed(s, "005930", range_value=1000.0)
+    snapshot = {"open": 70000.0, "price": "70600"}
+
+    sig = await s.evaluate_single("005930", snapshot)
+
+    assert (sig is not None) is expect_signal
 
 
 @pytest.mark.asyncio

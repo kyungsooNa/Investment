@@ -53,6 +53,7 @@ def _make_clock():
     """
     clock = MagicMock()
     clock.get_current_kst_time.return_value = datetime(2026, 5, 20, 10, 30, 0)
+    clock.get_market_open_time.side_effect = lambda target_dt: target_dt.replace(hour=9, minute=0, second=0, microsecond=0)
     clock.is_market_open_now.return_value = True
     return clock
 

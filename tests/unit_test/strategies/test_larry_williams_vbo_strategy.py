@@ -71,6 +71,7 @@ class TestLarryWilliamsVBOStrategy(unittest.IsolatedAsyncioTestCase):
         sqs.get_day_intraday_minutes_list = AsyncMock(return_value=[])
 
         tm = MagicMock()
+        tm.get_market_open_time.side_effect = lambda target_dt: target_dt.replace(hour=9, minute=0, second=0, microsecond=0)
         tm.get_current_kst_time.return_value = now_time or _kst(10, 0)
 
         cfg_values = {"k_value": 0.5, "min_market_cap": 0, "min_5d_trading_value": 0,
@@ -120,6 +121,7 @@ class TestLarryWilliamsVBOStrategy(unittest.IsolatedAsyncioTestCase):
         sqs.handle_get_current_stock_price = AsyncMock(return_value=_price_resp(106_000, 100_000))
         sqs.get_stock_conclusion = AsyncMock(return_value=_conclusion_resp(150.0))
         tm = MagicMock()
+        tm.get_market_open_time.side_effect = lambda target_dt: target_dt.replace(hour=9, minute=0, second=0, microsecond=0)
         tm.get_current_kst_time.return_value = _kst(10, 0)
         strategy = LarryWilliamsVBOStrategy(
             stock_query_service=sqs,
@@ -157,6 +159,7 @@ class TestLarryWilliamsVBOStrategy(unittest.IsolatedAsyncioTestCase):
         sqs.get_top_rise_fall_stocks = AsyncMock(return_value=ResCommonResponse(rt_cd="0", msg1="OK", data=[]))
         sqs.get_top_volume_stocks = AsyncMock(return_value=ResCommonResponse(rt_cd="0", msg1="OK", data=[]))
         tm = MagicMock()
+        tm.get_market_open_time.side_effect = lambda target_dt: target_dt.replace(hour=9, minute=0, second=0, microsecond=0)
         tm.get_current_kst_time.return_value = _kst(10, 0)
         strategy = LarryWilliamsVBOStrategy(
             stock_query_service=sqs,
@@ -652,6 +655,7 @@ class TestLarryWilliamsVBOStrategy(unittest.IsolatedAsyncioTestCase):
         sqs.get_stock_conclusion = AsyncMock()
 
         tm = MagicMock()
+        tm.get_market_open_time.side_effect = lambda target_dt: target_dt.replace(hour=9, minute=0, second=0, microsecond=0)
         tm.get_current_kst_time.return_value = _kst(10, 0)
 
         # OSBWatchlistItem 흉내 (MagicMock)

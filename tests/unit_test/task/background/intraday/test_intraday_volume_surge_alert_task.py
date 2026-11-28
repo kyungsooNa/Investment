@@ -16,7 +16,7 @@ def _response(data):
 
 def _make_task(
     *, now=None, cumulative_volume=600_000, trading_value=12_000_000_000,
-    current_price=99_800, classification_repository=None,
+    current_price=99_800, classification_repository=None, open_time=(9, 0),
 ):
     now = now or datetime(2026, 8, 25, 10, 30)
     stock = {
@@ -46,6 +46,9 @@ def _make_task(
     clock = MagicMock()
     clock.get_current_kst_time.return_value = now
     clock.is_market_operating_hours.return_value = True
+    clock.get_market_open_time.side_effect = lambda target_dt=None: (target_dt or now).replace(
+        hour=open_time[0], minute=open_time[1], second=0, microsecond=0
+    )
     mcs = MagicMock()
     mcs.is_business_day = AsyncMock(return_value=True)
     task = IntradayVolumeSurgeAlertTask(
@@ -154,6 +157,33 @@ async def test_does_not_alert_before_0905():
     await deps.task._tick()
 
     deps.telegram_reporter.send_intraday_volume_surge_alert.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delayed_open_day_waits_five_minutes_after_actual_open():
+    """수능일(10:00 개장)에는 09:05 가 아니라 실제 개장 5분 뒤부터 알린다."""
+    deps = _make_task(now=datetime(2026, 11, 19, 10, 4), open_time=(10, 0))
+
+    await deps.task._tick()
+
+    deps.telegram_reporter.send_intraday_volume_surge_alert.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delayed_open_day_measures_elapsed_minutes_from_actual_open():
+    """수능일 장 경과시간은 10:00 개장 기준으로 계산해 예상 거래량을 과소평가하지 않는다."""
+    deps = _make_task(
+        now=datetime(2026, 11, 19, 11, 30),
+        cumulative_volume=230_770,
+        open_time=(10, 0),
+    )
+
+    result = await deps.task._evaluate(
+        deps.task._collect_candidates()[0], deps.clock.get_current_kst_time()
+    )
+
+    assert result["elapsed_minutes"] == 90
+    assert result["projected_volume_ratio"] == 10.0
 
 
 @pytest.mark.asyncio

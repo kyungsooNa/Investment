@@ -107,6 +107,7 @@ def _conclusion_response(execution_strength: float) -> ResCommonResponse:
 def _market_clock(case: dict):
     now = datetime.strptime(f"{case['date']} {case['time']}", "%Y%m%d %H:%M:%S")
     tm = MagicMock()
+    tm.get_market_open_time.side_effect = lambda target_dt: target_dt.replace(hour=9, minute=0, second=0, microsecond=0)
     tm.get_current_kst_time.return_value = now
     return tm
 

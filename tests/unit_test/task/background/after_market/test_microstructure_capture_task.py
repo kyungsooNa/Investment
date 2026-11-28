@@ -766,3 +766,17 @@ async def test_minervini_stage2_lookup_failure_keeps_base_capture(
     kwargs = capture_service.capture.await_args.kwargs
     assert kwargs["codes"] == ["005930", "000660"]
     assert kwargs["candidate_sources"]["minervini_stage2"] == []
+
+
+@pytest.mark.asyncio
+async def test_capture_window_follows_special_market_hours(capture_service, universe_service, tmp_path):
+    """수능일처럼 늦게 열고 늦게 닫는 날은 캡처 구간도 10:00~16:30 으로 맞춘다."""
+    from core.market_clock import MarketClock
+
+    clock = MarketClock(special_market_hours={"20261119": {"open": "10:00", "close": "16:40"}})
+    task = _make_task(capture_service, tmp_path, universe_service=universe_service, market_clock=clock)
+
+    await task._on_market_closed("20261119")
+
+    kwargs = capture_service.capture.await_args.kwargs
+    assert (kwargs["start_hhmmss"], kwargs["end_hhmmss"]) == ("100000", "163000")

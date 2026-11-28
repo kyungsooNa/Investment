@@ -1344,23 +1344,26 @@ class StockQueryService:
           'stck_bsop_date'(YYYYMMDD), 'stck_cntg_hour'(HHMMSS), 나머지는 원본 필드 유지
         """
         t_start = self.pm.start_timer()
-        # 세션 범위 결정
-        if not start_hhmmss or not end_hhmmss:
-            if session.upper() == "EXTENDED":
-                start_hhmmss = start_hhmmss or "080000"
-                end_hhmmss   = end_hhmmss   or "200000"
-            else:
-                start_hhmmss = start_hhmmss or "090000"
-                end_hhmmss   = end_hhmmss   or "153000"
-
-        start_hhmmss = self.market_clock.to_hhmmss(start_hhmmss)
-        end_hhmmss   = self.market_clock.to_hhmmss(end_hhmmss)
-
         # 캡처 태스크는 오늘 날짜를 date_ymd로 명시한다. 이 경우에도
         # 실전 전용 지정일 API 대신 모의/실전 공통 당일 API를 사용한다.
         today_ymd = self.market_clock.get_current_kst_time().strftime("%Y%m%d")
         ymd = date_ymd or today_ymd
         use_today_api = ymd == today_ymd
+
+        # 세션 범위 결정 (REGULAR 는 수능일 등 날짜별 임시 거래시간을 따른다)
+        if not start_hhmmss or not end_hhmmss:
+            if session.upper() == "EXTENDED":
+                start_hhmmss = start_hhmmss or "080000"
+                end_hhmmss   = end_hhmmss   or "200000"
+            else:
+                regular_start, regular_end = self.market_clock.get_regular_session_hhmmss(
+                    datetime.strptime(ymd, "%Y%m%d")
+                )
+                start_hhmmss = start_hhmmss or regular_start
+                end_hhmmss   = end_hhmmss   or regular_end
+
+        start_hhmmss = self.market_clock.to_hhmmss(start_hhmmss)
+        end_hhmmss   = self.market_clock.to_hhmmss(end_hhmmss)
 
         # 배치 호출 함수 선택
         async def _fetch_batch(cursor_hhmmss: str):

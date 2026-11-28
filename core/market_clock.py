@@ -54,6 +54,23 @@ class MarketClock:
         close_hour, close_minute = map(int, close_text.split(":"))
         return dt_time(open_hour, open_minute), dt_time(close_hour, close_minute)
 
+    def get_regular_session_hhmmss(self, target_dt: Optional[datetime] = None) -> tuple[str, str]:
+        """대상 날짜의 정규장 체결 구간(개장~종가 동시호가 마감)을 HHMMSS 로 반환한다.
+
+        마감 설정(기본 15:40)과 종가 체결 시각(15:30)의 간격을 유지하므로
+        수능일(10:00~16:40)에는 ("100000", "163000") 이 된다.
+        """
+        target_dt = target_dt or self.get_current_kst_time()
+        open_time, close_time = self._get_session_time_objects(target_dt)
+        settle_gap = (
+            self._close_time_obj.hour * 60 + self._close_time_obj.minute
+        ) - (15 * 60 + 30)
+        end_minutes = close_time.hour * 60 + close_time.minute - max(0, settle_gap)
+        return (
+            f"{open_time.hour:02d}{open_time.minute:02d}00",
+            f"{end_minutes // 60:02d}{end_minutes % 60:02d}00",
+        )
+
     @classmethod
     def for_us_equities(cls, logger=None) -> "MarketClock":
         """미국 정규장(America/New_York 09:30~16:00) 구성 MarketClock.
