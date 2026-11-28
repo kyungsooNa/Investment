@@ -59,6 +59,7 @@ def _make_fake_context(runtime_mode: RuntimeMode = RuntimeMode.ALL):
     ctx.account_snapshot_cache = MagicMock()
     ctx.position_sizing_service = MagicMock()
     ctx.indicator_service = MagicMock()
+    ctx.premarket_direction_service = MagicMock()
     ctx.oneil_universe_service = MagicMock()
     ctx.minervini_stage_service = MagicMock()
     ctx.background_scheduler = MagicMock()
@@ -152,6 +153,9 @@ def test_strategy_factory_registers_inverse_etf_sleeve_disabled(patched_factory_
     assert cfg.max_positions == 1
     assert cfg.force_exit_on_close is False
     assert cfg.allow_pyramiding is False
+    kwargs = patched_factory_deps["InverseEtfRegimeStrategy"].call_args.kwargs
+    assert kwargs["premarket_direction_service"] is ctx.premarket_direction_service
+    assert kwargs["config"].forecast_filter_enabled is True
 
 
 def test_strategy_factory_enables_vbo_event_shadow_without_live_trading(patched_factory_deps):

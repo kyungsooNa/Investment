@@ -109,3 +109,21 @@ def test_run_passes_confirmation_datasets_to_backtest():
         investor_flows=flows,
         semiconductor_bars={"005930": bars, "000660": bars},
     )
+
+
+def test_historical_forecasts_use_only_past_training_rows():
+    rows = [{"date": f"2022-01-{day:02d}", "up_close": day % 2, "sox": day / 100}
+            for day in range(1, 6)]
+    with (
+        patch.object(runner, "fetch_kr_index", return_value=[
+            {"date": "2022-01-01", "open": 1, "close": 1},
+        ]),
+        patch.object(runner, "fetch_yahoo", return_value=[{"date": "2022-01-01", "close": 1}]),
+        patch.object(runner, "build_dataset", return_value=rows),
+        patch.object(runner, "walk_forward_logit", return_value=[None, None, 0.4, 0.6, 0.3]) as walk,
+    ):
+        forecasts = runner.historical_forecasts()
+    assert walk.call_args.kwargs["refit_every"] == 1
+    assert walk.call_args.args[2] == "up_close"
+    assert list(forecasts) == ["2022-01-03", "2022-01-04", "2022-01-05"]
+    assert forecasts["2022-01-03"]["targets"][0]["probability"] == 0.4

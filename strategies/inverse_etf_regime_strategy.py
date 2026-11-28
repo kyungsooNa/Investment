@@ -20,6 +20,7 @@ from strategies.inverse_etf_regime_types import (
     InverseEtfRegimeConfig,
     InverseEtfPositionState,
 )
+from strategies.inverse_etf_forecast_filter import allows_inverse_entry
 from utils.strategy_state_io import StrategyStateIO
 from utils.transaction_cost_utils import TransactionCostUtils
 from utils.atomic_json import write_json_atomic
@@ -59,12 +60,14 @@ class InverseEtfRegimeStrategy(LiveStrategy):
         config: Optional[InverseEtfRegimeConfig] = None,
         logger: Optional[logging.Logger] = None,
         state_file: Optional[str] = None,
+        premarket_direction_service=None,
     ):
         self._sqs = stock_query_service
         self._regime = market_regime_service
         self._indicator = indicator_service
         self._tm = market_clock
         self._cfg = config or InverseEtfRegimeConfig()
+        self._forecast = premarket_direction_service
         if logger:
             self._logger = logger
         else:
@@ -109,6 +112,20 @@ class InverseEtfRegimeStrategy(LiveStrategy):
                 "regime_label": regime.regime_label,
             })
             return []
+
+        if self._cfg.forecast_filter_enabled:
+            try:
+                forecast = self._forecast.get_latest() if self._forecast is not None else None
+            except Exception as exc:
+                self._logger.warning("장전 방향 예측 조회 실패: %s", exc)
+                forecast = None
+            trade_date = self._tm.get_current_kst_time().date().isoformat()
+            if not allows_inverse_entry(forecast, trade_date):
+                self._logger.info({
+                    "event": "entry_rejected", "code": code,
+                    "reason": "premarket_forecast_not_bearish_or_unavailable",
+                })
+                return []
 
         # 2) 추세 확인 — 인버스 ETF 현재가 > MA (당일 미확정 봉 제외)
         ma_resp = await self._indicator.get_moving_average(

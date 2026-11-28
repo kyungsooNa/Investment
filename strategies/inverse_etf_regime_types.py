@@ -30,6 +30,9 @@ class InverseEtfRegimeConfig(BaseStrategyConfig):
     semiconductor_filter_enabled: bool = True
     semiconductor_codes: tuple = ("005930", "000660")  # 삼성전자, SK하이닉스 — 모두 음봉이어야 함
 
+    # 장전 코스피 종가 방향이 하락 우세인 날에만 진입 (스케줄러에서 서비스 주입).
+    forecast_filter_enabled: bool = False
+
     # 청산
     hard_stop_pct: float = -5.0       # 진입가 대비 net 손절(%)
     intraday_invalidation_pct: float = -2.0  # 시가 아래에서 당일 이 수익률 이하면 조기 청산
