@@ -31,6 +31,8 @@
 import logging
 from typing import Any, Dict, List, Optional
 
+from strategies.inverse_etf_forecast_filter import allows_inverse_entry
+
 
 class InverseEtfRegimeBacktest:
     def __init__(
@@ -48,6 +50,7 @@ class InverseEtfRegimeBacktest:
         max_smart_money_net_buy_100m: float = 0.0,
         semiconductor_filter_enabled: bool = True,
         semiconductor_codes: tuple[str, ...] = ("005930", "000660"),
+        forecast_filter_enabled: bool = False,
         logger: Optional[logging.Logger] = None,
     ):
         self._regime_ma_period = int(regime_ma_period)
@@ -63,6 +66,7 @@ class InverseEtfRegimeBacktest:
         self._max_smart_money_net_buy_100m = float(max_smart_money_net_buy_100m)
         self._semiconductor_filter_enabled = bool(semiconductor_filter_enabled)
         self._semiconductor_codes = tuple(semiconductor_codes)
+        self._forecast_filter_enabled = forecast_filter_enabled
         self._logger = logger if logger else logging.getLogger(__name__)
 
     # ── public ──────────────────────────────────────────────────────
@@ -74,6 +78,7 @@ class InverseEtfRegimeBacktest:
         *,
         investor_flows: Optional[List[Dict[str, Any]]] = None,
         semiconductor_bars: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+        forecasts: Optional[Dict[str, dict]] = None,
     ) -> Dict[str, Any]:
         """일봉과 확인 데이터에 레짐 슬리브 시뮬을 적용해 거래/요약을 반환한다."""
         inv = [b for b in (inverse_bars or []) if isinstance(b, dict)]
@@ -109,6 +114,12 @@ class InverseEtfRegimeBacktest:
                 or close_i <= open_i
                 or prev_close_i <= 0
                 or close_i <= prev_close_i
+            ):
+                i += 1
+                continue
+
+            if self._forecast_filter_enabled and not allows_inverse_entry(
+                (forecasts or {}).get(date_i), date_i
             ):
                 i += 1
                 continue
@@ -238,6 +249,7 @@ class InverseEtfRegimeBacktest:
         *,
         investor_flows: Optional[List[Dict[str, Any]]] = None,
         semiconductor_bars: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+        forecasts: Optional[Dict[str, dict]] = None,
     ) -> Dict[str, Any]:
         """라벨별 날짜 윈도우([{label,start,end}])로 잘라 기간별 + 전체 요약 반환."""
         out_periods: List[Dict[str, Any]] = []
@@ -251,6 +263,7 @@ class InverseEtfRegimeBacktest:
                 inv_slice,
                 investor_flows=investor_flows,
                 semiconductor_bars=semiconductor_bars,
+                forecasts=forecasts,
             )
             all_trades.extend(res["trades"])
             out_periods.append({

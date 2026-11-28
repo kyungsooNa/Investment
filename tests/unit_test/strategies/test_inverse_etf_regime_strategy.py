@@ -132,6 +132,50 @@ async def test_scan_emits_buy_when_bear_and_trend_confirmed(bear_setup):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("forecast", [
+    None,
+    {"ok": True, "date": "2025-01-01", "targets": [{"code": "KOSPI", "probability": 0.2}]},
+    {"ok": False, "date": "2025-01-02", "targets": [{"code": "KOSPI", "probability": 0.2}]},
+    {"ok": True, "date": "2025-01-02", "targets": [{"code": "KOSPI", "probability": 0.7}]},
+    {"ok": True, "date": "2025-01-02", "targets": [{"code": "KOSDAQ", "probability": 0.2}]},
+    {"ok": True, "date": "2025-01-02", "targets": [{"code": "KOSPI", "probability": float("nan")}]},
+    {"ok": True, "date": "2025-01-02", "targets": [{"code": "KOSPI", "probability": 0.5}]},
+])
+async def test_forecast_filter_blocks_missing_stale_failed_or_bullish_forecast(bear_setup, forecast):
+    strat, sqs, _, _, _, _ = bear_setup
+    strat._cfg.forecast_filter_enabled = True
+    strat._forecast = MagicMock()
+    strat._forecast.get_latest.return_value = forecast
+
+    assert await strat.scan() == []
+    sqs.get_asking_price.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_forecast_filter_allows_same_day_kospi_down_forecast(bear_setup):
+    strat, _, _, _, _, _ = bear_setup
+    strat._cfg.forecast_filter_enabled = True
+    strat._forecast = MagicMock()
+    strat._forecast.get_latest.return_value = {
+        "ok": True, "date": "2025-01-02",
+        "targets": [{"code": "KOSPI", "probability": 0.49, "body_probability": 0.7}],
+    }
+
+    assert len(await strat.scan()) == 1
+
+
+@pytest.mark.asyncio
+async def test_forecast_filter_fails_closed_when_snapshot_read_raises(bear_setup):
+    strat, sqs, _, _, _, _ = bear_setup
+    strat._cfg.forecast_filter_enabled = True
+    strat._forecast = MagicMock()
+    strat._forecast.get_latest.side_effect = OSError("snapshot unavailable")
+
+    assert await strat.scan() == []
+    sqs.get_asking_price.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_scan_sizes_entry_by_configured_portfolio_fraction(bear_setup):
     """인버스 슬리브는 고정 1주가 아니라 기본 3% 예산으로 진입한다."""
     strat, _, _, _, _, _ = bear_setup

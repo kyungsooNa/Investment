@@ -21,6 +21,8 @@ from datetime import datetime
 from typing import Any, Dict, List
 
 from strategies.inverse_etf_regime_backtest import InverseEtfRegimeBacktest
+from services.premarket_direction_service import TARGETS, build_dataset
+from scripts.run_premarket_direction_backtest import fetch_kr_index, fetch_yahoo, walk_forward_logit
 
 # 이 독립 백테스트에서 사용하는 KOSPI 추종 ETF
 INDEX_ETF_CODE = "069500"   # KODEX 200
@@ -127,7 +129,22 @@ def _fetch_kis_investor_flows_sync(periods: List[Dict[str, str]]) -> List[Dict[s
     return asyncio.run(_fetch_kis_investor_flows(periods))
 
 
-def run(output: str = "console") -> Dict[str, Any]:
+def historical_forecasts() -> Dict[str, dict]:
+    """운영 코스피 특징값으로 매일 과거 데이터만 학습한 표본외 예측을 만든다."""
+    target = next(t for t in TARGETS if t.code == "KOSPI")
+    us = {f.name: fetch_yahoo(f.symbol, 11) for f in target.features}
+    kr = fetch_kr_index("KOSPI", count=2750)
+    rows = build_dataset(kr, us)
+    names = [f.name for f in target.features]
+    probabilities = walk_forward_logit(rows, names, "up_close", min_train=250, refit_every=1)
+    return {
+        row["date"]: {"ok": True, "date": row["date"],
+                      "targets": [{"code": "KOSPI", "probability": probability}]}
+        for row, probability in zip(rows, probabilities) if probability is not None
+    }
+
+
+def run(output: str = "console", forecast_filter: bool = False) -> Dict[str, Any]:
     start = min(p["start"] for p in BEAR_PERIODS)
     end = max(p["end"] for p in BEAR_PERIODS)
     index_bars = _fetch(INDEX_ETF_CODE, start, end)
@@ -138,13 +155,15 @@ def run(output: str = "console") -> Dict[str, Any]:
     }
     investor_flows = _fetch_kis_investor_flows_sync(BEAR_PERIODS)
 
-    bt = InverseEtfRegimeBacktest()
+    bt = InverseEtfRegimeBacktest(forecast_filter_enabled=forecast_filter)
+    forecast_kwargs = {"forecasts": historical_forecasts()} if forecast_filter else {}
     result = bt.run_periods(
         index_bars,
         inverse_bars,
         BEAR_PERIODS,
         investor_flows=investor_flows,
         semiconductor_bars=semiconductor_bars,
+        **forecast_kwargs,
     )
 
     if output == "json":
@@ -181,8 +200,10 @@ def _print_console(result: Dict[str, Any]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="인버스 ETF 레짐 슬리브 백테스트 (R-2 Phase 2)")
     parser.add_argument("--output", choices=["console", "json"], default="console")
+    parser.add_argument("--forecast-filter", action="store_true",
+                        help="과거 데이터만 학습한 당일 장전 코스피 하락 예측으로 진입 필터링")
     args = parser.parse_args()
-    run(output=args.output)
+    run(output=args.output, forecast_filter=args.forecast_filter)
 
 
 if __name__ == "__main__":

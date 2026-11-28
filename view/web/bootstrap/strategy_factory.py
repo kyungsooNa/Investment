@@ -12,6 +12,7 @@ from scheduler.strategy_scheduler import StrategyScheduler, StrategySchedulerCon
 from strategies.first_pullback_strategy import FirstPullbackStrategy
 from strategies.high_tight_flag_strategy import HighTightFlagStrategy
 from strategies.inverse_etf_regime_strategy import InverseEtfRegimeStrategy
+from strategies.inverse_etf_regime_types import InverseEtfRegimeConfig
 from strategies.larry_williams_channel_breakout_strategy import LarryWilliamsChannelBreakoutStrategy
 from strategies.larry_williams_vbo_strategy import LarryWilliamsVBOStrategy
 from strategies.minervini_stage2_transition_strategy import MinerviniStage2TransitionStrategy
@@ -238,6 +239,8 @@ class StrategyFactory:
             market_regime_service=getattr(ctx.oneil_universe_service, "market_regime_service", None),
             indicator_service=ctx.indicator_service,
             market_clock=ctx.market_clock,
+            premarket_direction_service=ctx.premarket_direction_service,
+            config=InverseEtfRegimeConfig(forecast_filter_enabled=True),
             logger=get_strategy_logger('InverseEtfRegime'),
         )
         scheduler.register(StrategySchedulerConfig(

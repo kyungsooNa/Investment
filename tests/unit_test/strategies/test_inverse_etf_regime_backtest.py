@@ -95,6 +95,24 @@ def test_entry_when_bear_and_inverse_uptrend():
     assert result["trades"][0]["entry_price"] > 0
 
 
+def test_forecast_filter_backtest_blocks_missing_and_allows_only_down_days():
+    index = _down_index(n=12)
+    inverse = _bars([5000.0 + 50 * k for k in range(12)])
+    bt = _bt(trend_ma_period=3, regime_ma_period=3, forecast_filter_enabled=True)
+    assert bt.run(index, inverse)["summary"]["total_trades"] == 0
+
+    forecasts = {
+        bar["date"]: {"ok": True, "date": bar["date"],
+                      "targets": [{"code": "KOSPI", "probability": 0.49}]}
+        for bar in inverse
+    }
+    assert bt.run(index, inverse, forecasts=forecasts)["summary"]["total_trades"] >= 1
+
+    for forecast in forecasts.values():
+        forecast["targets"][0]["probability"] = 0.51
+    assert bt.run(index, inverse, forecasts=forecasts)["summary"]["total_trades"] == 0
+
+
 def test_no_entry_without_intraday_trend_confirmation():
     """일봉 상승추세여도 종가가 시가 이하면 최신 라이브 진입 조건상 거부한다."""
     bt = _bt(trend_ma_period=5, regime_ma_period=5)
