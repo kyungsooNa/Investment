@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import time
+from datetime import timedelta
 from typing import TYPE_CHECKING, Callable, Dict, List, Optional
 
 from common.date_utils import normalize_yyyymmdd
@@ -33,8 +33,9 @@ async def _fetch_volatility_for_signal(sqs: StockQueryService, code: str) -> Opt
     except Exception:
         return None
 
-_ENTRY_START = time(9, 10)
-_ENTRY_CUTOFF = time(14, 0)
+# 진입 구간은 당일 개장 시각 기준 오프셋이다 (평일 09:10~14:00, 수능일 10:10~15:00).
+_ENTRY_START_AFTER_OPEN = timedelta(minutes=10)
+_ENTRY_CUTOFF_AFTER_OPEN = timedelta(hours=5)
 
 _RANGE_CACHE_CONCURRENCY = 10
 _EXIT_CONCURRENCY = 15
@@ -123,6 +124,11 @@ class LarryWilliamsVBOStrategy(LiveStrategy):
     def strategy_id(self) -> str:
         return "larry_williams_vbo"
 
+    def _is_within_entry_window(self, now) -> bool:
+        """당일 실제 개장 시각(수능일 등 임시 거래시간 포함) 기준 진입 허용 여부."""
+        open_dt = self._tm.get_market_open_time(now)
+        return open_dt + _ENTRY_START_AFTER_OPEN <= now <= open_dt + _ENTRY_CUTOFF_AFTER_OPEN
+
     # ------------------------------------------------------------------
     # scan
     # ------------------------------------------------------------------
@@ -140,9 +146,9 @@ class LarryWilliamsVBOStrategy(LiveStrategy):
             self._last_date = today
             self._restore_bought_today(today)
 
-        # 1) 진입 시간대 가드 (09:10 ~ 14:00)
+        # 1) 진입 시간대 가드 (개장+10분 ~ 개장+5시간; 평일 09:10 ~ 14:00)
         current_time = now.time()
-        if not (_ENTRY_START <= current_time <= _ENTRY_CUTOFF):
+        if not self._is_within_entry_window(now):
             self._logger.info({"event": "scan_skipped", "reason": f"진입 시간대 외 ({current_time})"})
             return signals
 
@@ -389,8 +395,7 @@ class LarryWilliamsVBOStrategy(LiveStrategy):
             return None
 
         now = self._tm.get_current_kst_time()
-        current_time = now.time()
-        if not (_ENTRY_START <= current_time <= _ENTRY_CUTOFF):
+        if not self._is_within_entry_window(now):
             stats["reject_outside_window"] += 1
             return None
 

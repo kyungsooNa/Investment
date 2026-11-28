@@ -56,6 +56,7 @@ def _make_strategy(universe, now_time=None):
     sqs.get_recent_daily_ohlcv = AsyncMock()
 
     tm = MagicMock()
+    tm.get_market_open_time.side_effect = lambda target_dt: target_dt.replace(hour=9, minute=0, second=0, microsecond=0)
     tm.get_current_kst_time.return_value = now_time or _kst(10, 0)
 
     cfg = LarryWilliamsVBOConfig(

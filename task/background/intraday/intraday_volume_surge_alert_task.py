@@ -25,7 +25,7 @@ class IntradayVolumeSurgeAlertTask(SchedulableTask):
     MIN_TRADING_VALUE = 10_000_000_000
     VOLUME_TIERS = (10,)
     MARKET_MINUTES = 390
-    ALERT_START_MINUTES = 9 * 60 + 5
+    ALERT_START_DELAY_MINUTES = 5
     MAX_CANDIDATES = 50
     _ETF_NAME_MARKERS = ("ETF", "ETN", "KODEX", "TIGER", "KOSEF", "KBSTAR", "ACE ", "SOL ")
 
@@ -126,7 +126,7 @@ class IntradayVolumeSurgeAlertTask(SchedulableTask):
         if not await self._is_market_open_now():
             return
         now = self._market_clock.get_current_kst_time()
-        if now.hour * 60 + now.minute < self.ALERT_START_MINUTES:
+        if self._elapsed_market_minutes(now) < self.ALERT_START_DELAY_MINUTES:
             return
         trading_date = now.strftime("%Y%m%d")
         if self._trading_date != trading_date:
@@ -161,6 +161,11 @@ class IntradayVolumeSurgeAlertTask(SchedulableTask):
         self._progress["sent_count"] += len(alerts)
         self._progress["last_alert_at"] = now.strftime("%Y%m%d %H:%M")
         self._progress["last_error"] = None
+
+    def _elapsed_market_minutes(self, now) -> int:
+        """당일 실제 개장 시각(수능일 등 임시 거래시간 포함) 이후 경과 분."""
+        open_dt = self._market_clock.get_market_open_time(now)
+        return int((now - open_dt).total_seconds() // 60)
 
     async def _is_market_open_now(self) -> bool:
         if self._market_clock is None:
@@ -218,7 +223,7 @@ class IntradayVolumeSurgeAlertTask(SchedulableTask):
         avg_volume = baseline.get("avg_volume_20", 0)
         if avg_volume <= 0:
             return None
-        elapsed_minutes = max(1, (now.hour * 60 + now.minute) - (9 * 60))
+        elapsed_minutes = max(1, self._elapsed_market_minutes(now))
         progress = min(1.0, elapsed_minutes / self.MARKET_MINUTES)
         cumulative_ratio = cumulative_volume / avg_volume
         projected_ratio = cumulative_ratio / progress

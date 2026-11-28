@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
@@ -358,9 +359,17 @@ class MicrostructureCaptureTask(AfterMarketTask):
         orderbook_source: str,
         candidate_sources: dict[str, list[str]] | None = None,
     ) -> dict[str, Any]:
+        session_window = {}
+        if self._market_clock is not None:
+            # 수능일 등 날짜별 임시 거래시간이면 캡처 구간도 그날의 정규장에 맞춘다.
+            start_hhmmss, end_hhmmss = self._market_clock.get_regular_session_hhmmss(
+                datetime.strptime(latest_trading_date, "%Y%m%d")
+            )
+            session_window = {"start_hhmmss": start_hhmmss, "end_hhmmss": end_hhmmss}
         return await self._service.capture(
             codes=codes,
             date_ymd=latest_trading_date,
+            **session_window,
             program_source=program_source,
             execution_strength_source=execution_strength_source,
             orderbook_source=orderbook_source,
