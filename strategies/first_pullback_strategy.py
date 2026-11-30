@@ -81,6 +81,7 @@ class FirstPullbackStrategy(LiveStrategy):
 
     async def scan(self) -> List[TradeSignal]:
         signals: List[TradeSignal] = []
+        self._scan_candidate_count = 0
         self._logger.info({"event": "scan_started", "strategy_name": self.name})
 
         watchlist = await self._universe.get_watchlist(logger=self._logger)
@@ -106,6 +107,7 @@ class FirstPullbackStrategy(LiveStrategy):
             if code not in self._position_state
             and today_str >= self._cooldown.get(code, "")
         ]
+        self._scan_candidate_count = len(candidates)
         await self._sqs.prefetch_prices([code for code, _ in candidates])
         for i in range(0, len(candidates), 10):
             chunk = candidates[i:i + 10]

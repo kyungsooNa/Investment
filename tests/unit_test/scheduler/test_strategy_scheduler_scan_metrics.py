@@ -29,6 +29,7 @@ class _StubStrategy(LiveStrategy):
         exit_failures=None,  # List[dict] of per-code failure log payloads
         signals: List[TradeSignal] = None,
         candidates: List[str] = None,
+        evaluated_count: int = 0,
         raise_in_scan: bool = False,
     ):
         self._name = name
@@ -37,6 +38,7 @@ class _StubStrategy(LiveStrategy):
         self._exit_failures = exit_failures or []
         self._signals = signals or []
         self._candidates = candidates or []
+        self._evaluated_count = evaluated_count
         self._raise_in_scan = raise_in_scan
         self._logger = logging.getLogger(f"strategy.scan_metrics_test.{name}")
         # 프로덕션 get_strategy_logger 는 LOG_LEVEL 을 명시 적용한다.
@@ -63,6 +65,9 @@ class _StubStrategy(LiveStrategy):
 
     def current_candidate_codes(self):
         return list(self._candidates)
+
+    def scan_candidate_count(self):
+        return self._evaluated_count
 
 
 class TestStrategySchedulerScanMetrics(unittest.IsolatedAsyncioTestCase):
@@ -150,6 +155,7 @@ class TestStrategySchedulerScanMetrics(unittest.IsolatedAsyncioTestCase):
             rejections=["reason_a", "reason_a", "reason_b"],
             signals=[sig],
             candidates=["005930", "000660", "035720"],
+            evaluated_count=2,
         )
         config = StrategySchedulerConfig(strategy=strategy, max_positions=10)
         scheduler.register(config)
@@ -160,7 +166,8 @@ class TestStrategySchedulerScanMetrics(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(records), 1)
         rec = records[0]
         self.assertEqual(rec["strategy_name"], "VBO계측")
-        self.assertEqual(rec["candidate_count"], 3)
+        self.assertEqual(rec["candidate_count"], 2)
+        self.assertEqual(rec["subscription_candidate_count"], 3)
         self.assertEqual(rec["signal_count"], 1)
         self.assertEqual(rec["rejected_reasons"], {"reason_a": 2, "reason_b": 1})
         self.assertIsInstance(rec["latency_ms"], float)
@@ -196,6 +203,7 @@ class TestStrategySchedulerScanMetrics(unittest.IsolatedAsyncioTestCase):
         records = self._scan_metrics_records(mock_logger)
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0]["candidate_count"], 0)
+        self.assertEqual(records[0]["subscription_candidate_count"], 0)
         self.assertEqual(records[0]["signal_count"], 0)
         self.assertEqual(records[0]["rejected_reasons"], {})
         # sqs MagicMock 이므로 price_lookup_stats_snapshot 미연동 → 빈 dict
@@ -206,6 +214,7 @@ class TestStrategySchedulerScanMetrics(unittest.IsolatedAsyncioTestCase):
         strategy = _StubStrategy(
             name="failure전략",
             candidates=["005930", "000660", "035720", "051910"],
+            evaluated_count=4,
             failures=[
                 {"event": "scan_error", "code": "005930", "error": "ohlcv timeout"},
                 {"event": "cgld_check_failed", "code": "005930", "error": "conclusion timeout"},

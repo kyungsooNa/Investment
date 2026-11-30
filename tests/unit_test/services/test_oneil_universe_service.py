@@ -968,6 +968,31 @@ async def test_build_daily_surge_pool_skip_duplicates_and_dict_parsing(mock_deps
         assert "A" not in pool_b
         assert "B" in pool_b
 
+
+async def test_build_daily_surge_pool_rechecks_existing_watchlist_stock(mock_deps):
+    _, sqs, indicator, mapper, tm, logger = mock_deps
+    service = OneilUniverseService(sqs, indicator, mapper, tm, logger=logger)
+    existing = OSBWatchlistItem(
+        code="B", name="StockB", market="KOSDAQ",
+        high_20d=0, ma_20d=0, ma_50d=0, avg_vol_20d=0,
+        bb_width_min_20d=0, prev_bb_width=0, w52_hgpr=0,
+        avg_trading_value_5d=0,
+    )
+    service._pool_a_loaded = True
+    service._watchlist = {"B": existing}
+    ranked = [{"mksc_shrn_iscd": "B", "hts_kor_isnm": "StockB"}]
+    sqs.get_top_trading_value_stocks.return_value = ResCommonResponse(rt_cd="0", msg1="OK", data=ranked)
+    sqs.get_top_rise_fall_stocks.return_value = ResCommonResponse(rt_cd="0", msg1="OK", data=[])
+    sqs.get_top_volume_stocks.return_value = ResCommonResponse(rt_cd="0", msg1="OK", data=[])
+
+    with patch.object(service, "_analyze_surge_candidate", new_callable=AsyncMock, return_value=existing) as analyze, \
+         patch.object(service, "_compute_rs_scores"), \
+         patch.object(service, "_compute_total_scores"):
+        await service._build_watchlist()
+
+    analyze.assert_awaited_once_with("B", "StockB", logger=logger)
+    assert "B" in service._watchlist
+
 async def test_analyze_premium_candidate_52w_high_filter_fail(mock_deps):
     """_analyze_premium_candidate: 52주 고가 대비 너무 많이 하락한 경우 탈락 검증."""
     _, sqs, indicator, mapper, tm, logger = mock_deps

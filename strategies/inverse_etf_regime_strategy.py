@@ -90,6 +90,7 @@ class InverseEtfRegimeStrategy(LiveStrategy):
     # ── scan ────────────────────────────────────────────────────────
 
     async def scan(self) -> List[TradeSignal]:
+        self._scan_candidate_count = 0
         self._logger.info({"event": "scan_started", "strategy_name": self.name})
         code = self._cfg.inverse_etf_code
         name = self._cfg.inverse_etf_name
@@ -104,6 +105,7 @@ class InverseEtfRegimeStrategy(LiveStrategy):
             self._logger.info({"event": "scan_skipped", "reason": "cooldown", "code": code})
             return []
 
+        self._scan_candidate_count = 1
         # 1) 레짐 게이트 — bear 가 아니면 미진입 (R-2 디코릴레이션 핵심)
         regime = await self._regime.classify(self._cfg.regime_market, logger=self._logger)
         if regime.regime_label != _BEAR:

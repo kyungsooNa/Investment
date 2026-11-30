@@ -301,7 +301,9 @@ class OneilUniverseService:
 
         # 분석 및 필터링
         items = []
-        skip_codes = set(self._pool_a_items.keys()) | set(self._watchlist.keys())
+        # 갱신 시 기존 Pool B 종목도 다시 평가한다. 이전 목록만으로 제외하면
+        # 계속 랭킹에 있는 종목이 새 워치리스트에서 사라진다.
+        skip_codes = set(self._pool_a_items.keys())
         
         # [성능 개선] 순차 처리 -> 청크 단위 병렬 처리 (asyncio.gather)
         candidates = [(c, n) for c, n in candidate_map.items() if c not in skip_codes]

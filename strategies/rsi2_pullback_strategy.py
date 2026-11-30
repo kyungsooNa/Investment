@@ -88,6 +88,7 @@ class RSI2PullbackStrategy(LiveStrategy):
 
     async def scan(self) -> List[TradeSignal]:
         signals: List[TradeSignal] = []
+        self._scan_candidate_count = 0
         self._logger.info({"event": "scan_started", "strategy_name": self.name})
 
         # 시각 가드: 15:10 이전엔 종가 베팅 트리거 평가하지 않음
@@ -116,6 +117,7 @@ class RSI2PullbackStrategy(LiveStrategy):
             if code not in self._position_state
             and today_str >= self._cooldown.get(code, "")
         ]
+        self._scan_candidate_count = len(candidates)
 
         # P2 2-5: 후보군 현재가를 batch 로 미리 snapshot 캐시에 채워
         # _check_entry 의 종목당 개별 REST(get_current_price fallback) 호출을 제거한다.

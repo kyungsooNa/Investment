@@ -811,10 +811,11 @@ class StrategyScheduler:
         self._stamp_signals(buy_signals, cfg.strategy)
         self._pm.log_timer(f"{name}.scan()", t_scan)
 
+        candidate_count = cfg.strategy.scan_candidate_count()
         try:
-            candidate_count = len(cfg.strategy.current_candidate_codes() or [])
+            subscription_candidate_count = len(cfg.strategy.current_candidate_codes() or [])
         except Exception:
-            candidate_count = 0
+            subscription_candidate_count = 0
         lookup_stats_delta: Dict[str, int] = {}
         if callable(sqs_snapshot_fn):
             try:
@@ -830,13 +831,14 @@ class StrategyScheduler:
             "strategy_name": name,
             "latency_ms": round((time.monotonic() - t_scan_metric) * 1000.0, 3),
             "candidate_count": candidate_count,
+            "subscription_candidate_count": subscription_candidate_count,
             "signal_count": len(buy_signals),
             "rejected_reasons": rejection_counter.snapshot() if rejection_counter is not None else {},
             "calc_failures": scan_failure_counter.snapshot() if scan_failure_counter is not None else {},
             "calc_failure_count": scan_failure_counter.total_count() if scan_failure_counter is not None else 0,
             "calc_failure_code_count": scan_failure_counter.failed_code_count() if scan_failure_counter is not None else 0,
             "calc_failure_rate_pct": (
-                scan_failure_counter.failure_rate_pct(candidate_count)
+                scan_failure_counter.failure_rate_pct(candidate_count or 0)
                 if scan_failure_counter is not None else 0.0
             ),
             "lookup_stats_delta": lookup_stats_delta,

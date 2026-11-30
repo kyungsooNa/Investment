@@ -305,6 +305,7 @@ class TestLarryWilliamsVBOStrategy(unittest.IsolatedAsyncioTestCase):
         sqs.prefetch_prices.assert_awaited_once_with(["VALID"])
         strategy._refresh_range_cache.assert_awaited_once_with("20260115", ["VALID"])
         self.assertEqual(strategy.current_candidate_codes(), ["VALID"])
+        self.assertEqual(strategy.scan_candidate_count(), 2)
         sqs.handle_get_current_stock_price.assert_awaited_once_with(
             "VALID", caller=strategy.name, allow_snapshot=False
         )

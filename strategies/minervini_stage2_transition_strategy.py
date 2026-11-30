@@ -82,6 +82,7 @@ class MinerviniStage2TransitionStrategy(LiveStrategy):
         return "minervini_stage2_transition"
 
     async def scan(self) -> List[TradeSignal]:
+        self._scan_candidate_count = 0
         self._current_candidate_codes_set.clear()
         if self._stage_service is None:
             self._logger.warning("Minervini Stage service unavailable; entry scan skipped")
@@ -91,6 +92,7 @@ class MinerviniStage2TransitionStrategy(LiveStrategy):
             return []
 
         candidates = select_stage2_candidates(response.data, self._cfg)
+        self._scan_candidate_count = len(candidates)
         self._current_candidate_codes_set = {str(item["code"]) for item in candidates}
 
         prefetch = getattr(self._sqs, "prefetch_prices", None)
