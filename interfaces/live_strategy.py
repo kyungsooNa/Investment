@@ -90,6 +90,10 @@ class LiveStrategy(ABC):
         """
         return []
 
+    def scan_candidate_count(self) -> Optional[int]:
+        """최근 scan()에서 종목별 진입 조건 평가에 넘긴 후보 수."""
+        return getattr(self, "_scan_candidate_count", None)
+
     async def load_state(self) -> None:
         """전략 state 명시 로드 hook.
 

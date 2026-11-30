@@ -82,6 +82,7 @@ class LarryWilliamsChannelBreakoutStrategy(LiveStrategy):
 
     async def scan(self) -> List[TradeSignal]:
         signals: List[TradeSignal] = []
+        self._scan_candidate_count = 0
         self._logger.info({"event": "scan_started", "strategy_name": self.name})
 
         now = self._tm.get_current_kst_time()
@@ -105,6 +106,7 @@ class LarryWilliamsChannelBreakoutStrategy(LiveStrategy):
                 continue
             if today_str < self._cooldown.get(code, ""):
                 continue
+            self._scan_candidate_count += 1
             if item.rs_rating < self._cfg.rs_rating_min:
                 self._logger.info({
                     "event": "entry_rejected",

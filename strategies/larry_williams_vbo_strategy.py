@@ -134,6 +134,7 @@ class LarryWilliamsVBOStrategy(LiveStrategy):
     # ------------------------------------------------------------------
 
     async def scan(self) -> List[TradeSignal]:
+        self._scan_candidate_count = 0
         signals: List[TradeSignal] = []
         now = self._tm.get_current_kst_time()
         today = now.strftime("%Y%m%d")
@@ -156,6 +157,7 @@ class LarryWilliamsVBOStrategy(LiveStrategy):
         candidates = await self._load_pool_b()
         if not candidates:
             return signals
+        self._scan_candidate_count = sum(bool(stock.get("code")) for stock in candidates)
         self._logger.info({
             "event": "pool_b_loaded",
             "count": len(candidates),
