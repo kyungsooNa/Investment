@@ -17,6 +17,29 @@ from common.overseas_types import OverseasExchange
 from common.types import ErrorCode
 
 
+class OverseasIntradayOhlcvCache:
+    """Share successful daily bars across strategies in one polling pass."""
+
+    def __init__(self, stock_query_service):
+        self._source = stock_query_service
+        self._responses = {}
+
+    def clear(self) -> None:
+        self._responses.clear()
+
+    async def get_recent_daily_ohlcv(self, code, *, limit, exchange):
+        key = (str(code).upper(), int(limit), getattr(exchange, "value", exchange))
+        if key in self._responses:
+            return self._responses[key]
+        response = await self._source.get_recent_daily_ohlcv(
+            code, limit=limit, exchange=exchange,
+        )
+        if (response is not None and getattr(response, "rt_cd", None) == ErrorCode.SUCCESS.value
+                and getattr(response, "data", None)):
+            self._responses[key] = response
+        return response
+
+
 class OverseasCandidateService:
     def __init__(
         self,

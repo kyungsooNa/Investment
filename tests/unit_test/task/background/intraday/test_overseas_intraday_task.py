@@ -109,6 +109,17 @@ async def test_tick_prepares_session_and_polls_watch_codes():
 
 
 @pytest.mark.asyncio
+async def test_tick_clears_shared_daily_cache_before_preparation():
+    t = _task(now=_ny(10, 0))
+    cache = MagicMock()
+    t.task._ohlcv_cache = cache
+
+    await t.task._tick()
+
+    cache.clear.assert_called_once_with()
+
+
+@pytest.mark.asyncio
 async def test_tick_reports_preparing_phase_while_session_is_built():
     """오래 걸리는 후보 준비 중 상태가 이전 warmup 문구로 남으면 장애처럼 보인다."""
     t = _task(now=_ny(10, 0))

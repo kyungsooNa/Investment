@@ -19,7 +19,7 @@ from repositories.overseas_trade_repository import OverseasTradeRepository
 from services.event_shadow_journal_service import EventShadowJournalService
 from services.favorite_price_alert_service import FavoritePriceAlertService
 from services.overseas_buyable_gap_up_dryrun_service import OverseasBuyableGapUpDryRunService
-from services.overseas_candidate_service import OverseasCandidateService
+from services.overseas_candidate_service import OverseasCandidateService, OverseasIntradayOhlcvCache
 from services.overseas_channel_breakout_dryrun_service import OverseasChannelBreakoutDryRunService
 from services.overseas_dryrun_suite_service import OverseasDryRunSuiteService
 from services.overseas_fill_reconcile_service import OverseasFillReconcileService
@@ -406,7 +406,7 @@ class OverseasBootstrap:
         intraday_max_universe = max([50, *enabled_top_ns])
         ctx.overseas_intraday_candidate_service = OverseasCandidateService(
             overseas_stock_code_repository=ctx.overseas_stock_code_repository,
-            stock_query_service=ctx.stock_query_service,
+            stock_query_service=(intraday_ohlcv_cache := OverseasIntradayOhlcvCache(ctx.stock_query_service)),
             logger=ctx.logger,
             max_universe=intraday_max_universe,
         )
@@ -459,7 +459,7 @@ class OverseasBootstrap:
 
         common = dict(
             candidate_service=ctx.overseas_intraday_candidate_service,
-            stock_query_service=ctx.stock_query_service,
+            stock_query_service=intraday_ohlcv_cache,
             order_execution_service=order_execution_service,
             session_volume_service=session_volume_service,
             market_clock=intraday_us_clock,
@@ -484,7 +484,7 @@ class OverseasBootstrap:
             # VBO 는 K·손절·MACD 필터 인자를 따로 받는다(베이스 공통 인자는 `common` 과 같은 값).
             ctx.overseas_intraday_vbo_service = OverseasIntradayVBOService(
                 candidate_service=ctx.overseas_intraday_candidate_service,
-                stock_query_service=ctx.stock_query_service,
+                stock_query_service=intraday_ohlcv_cache,
                 order_execution_service=order_execution_service,
                 position_sizing_service=position_sizing_service,
                 logger=ctx.logger,
@@ -546,7 +546,7 @@ class OverseasBootstrap:
             broker=ctx.broker,
             market_clock=intraday_us_clock,
             us_market_calendar_service=us_calendar,
-            shadow_journal=paper_journal,
+            shadow_journal=paper_journal, ohlcv_cache=intraday_ohlcv_cache,
             check_interval_sec=getattr(vbo_cfg, "poll_interval_sec", 60),
             session_prepare_delay_min=getattr(vbo_cfg, "session_prepare_delay_min", 5),
             eod_exit_before_min=getattr(vbo_cfg, "eod_exit_before_min", 10),

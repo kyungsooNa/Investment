@@ -41,6 +41,7 @@ class OverseasIntradayTask(SchedulableTask):
         market_clock,
         us_market_calendar_service=None,
         shadow_journal=None,
+        ohlcv_cache=None,
         check_interval_sec: Optional[int] = None,
         session_prepare_delay_min: int = 5,
         eod_exit_before_min: int = 10,
@@ -51,6 +52,7 @@ class OverseasIntradayTask(SchedulableTask):
         self._market_clock = market_clock
         self._us_mcs = us_market_calendar_service
         self._journal = shadow_journal
+        self._ohlcv_cache = ohlcv_cache
         self._check_interval_sec = check_interval_sec or self.CHECK_INTERVAL_SEC
         self._prepare_delay_min = session_prepare_delay_min
         self._eod_exit_before_min = eod_exit_before_min
@@ -177,6 +179,8 @@ class OverseasIntradayTask(SchedulableTask):
                 return
 
         # 감시 심볼 합집합 → 심볼당 1회 조회 → 그 심볼을 보는 전략에만 fan-out
+        if self._ohlcv_cache is not None:
+            self._ohlcv_cache.clear()
         watchers: dict[str, list] = {}
         self._prepared_strategies = 0
         self._total_strategies = len(active_strategies)
