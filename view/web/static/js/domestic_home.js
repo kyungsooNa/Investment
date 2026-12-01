@@ -170,7 +170,7 @@ function _premarketTrackText(target) {
             const bodyHit = Number(prev.actual_body_change) !== 0
                 && ((Number(prev.body_probability) > 0.5) === (Number(prev.actual_body_change) > 0));
             const actualBody = Number(prev.actual_body_change) > 0 ? '양봉' : (Number(prev.actual_body_change) < 0 ? '음봉' : '도지');
-            previousText = `전일 ${_describePremarketBodyProb(prev.body_probability)} → ${actualBody} ${bodyHit ? '적중' : '실패'} / `;
+            previousText = `전일 ${_describePremarketBodyProb(prev.body_probability)} → ${actualBody} ${prev.body_signal ? (bodyHit ? '적중' : '실패') : '참고'} / `;
         }
         parts.push(`${previousText}전일 대비 ${_describePremarketProb(prev.probability)} → ${_formatSignedPct(prev.actual_change)} ${hit ? '적중' : '실패'}`);
     }
@@ -186,10 +186,12 @@ function _renderPremarketDirection(box, data) {
         const prob = Number(target.probability || 0);
         const bodyProb = Number(target.body_probability || 0);
         const probClass = prob >= 0.6 ? 'text-red' : (prob <= 0.4 ? 'text-blue' : '');
-        const bodyClass = bodyProb >= 0.6 ? 'text-red' : (bodyProb <= 0.4 ? 'text-blue' : '');
+        const bodyClass = target.body_signal
+            ? (bodyProb >= 0.6 ? 'text-red' : 'text-blue') : '';
+        const bodyText = `${target.body_signal ? '' : '참고 확률 '}${_describePremarketBodyProb(bodyProb)}`;
         return `<div class="premarket-direction-head">
             <span class="premarket-direction-name">${escapeHtml(target.name || target.code || '')}</span>
-            <span class="premarket-direction-prob ${bodyClass}">${_describePremarketBodyProb(bodyProb)}</span>
+            <span class="premarket-direction-prob ${bodyClass}">${bodyText}</span>
             <strong>${escapeHtml(target.body_outlook || '')}</strong>
             <span class="premarket-direction-prob ${probClass}">전일 대비 ${_describePremarketProb(prob)}</span>
             <strong>${escapeHtml(target.outlook || '')}</strong>
@@ -203,7 +205,7 @@ function _renderPremarketDirection(box, data) {
     }).join('');
     box.innerHTML = `${targets}
         <ul class="premarket-direction-features">${features}</ul>
-        <p class="small">양음봉은 종가&gt;시가, 전일방향은 종가&gt;${escapeHtml(data.base_date || '')} 종가 기준 · 확률은 등락 폭 아님 · 각각 별도 모델·적중률 · 양음봉 예측은 과거 약 50% 수준이라 단독 진입 근거 아님</p>`;
+        <p class="small">양음봉은 종가&gt;시가, 전일방향은 종가&gt;${escapeHtml(data.base_date || '')} 종가 기준 · 확률은 등락 폭 아님 · 각각 별도 모델·적중률 · 판단 보류의 양음봉 확률과 과거 적중률은 참고용</p>`;
 }
 
 async function loadPremarketDirection() {
