@@ -85,8 +85,9 @@ def check_guards(env, config_dict: dict) -> dict:
     tr_ids = load_config(TR_IDS_CONFIG_PATH)["tr_ids"]
     provider = KoreaInvestTrIdProvider(env, tr_ids)
     buy_tr = provider.overseas_stock_order(is_buy=True)
+    sell_tr = provider.overseas_stock_order(is_buy=False)
     cancel_tr = provider.overseas_stock_order_rvsecncl()
-    for label, tr in (("매수", buy_tr), ("정정취소", cancel_tr)):
+    for label, tr in (("매수", buy_tr), ("매도", sell_tr), ("정정취소", cancel_tr)):
         if not str(tr).upper().startswith("V"):
             raise GuardFailed(f"{label} TR 이 모의(V...)가 아니다: {tr!r}")
 
@@ -100,6 +101,7 @@ def check_guards(env, config_dict: dict) -> dict:
     return {
         "base_url": base_url,
         "buy_tr": buy_tr,
+        "sell_tr": sell_tr,
         "cancel_tr": cancel_tr,
         "account": active_account,
     }
@@ -127,6 +129,7 @@ async def probe(
     print(f"  base_url   : {info['base_url']}")
     print(f"  계좌       : {info['account']} (모의)")
     print(f"  매수 TR    : {info['buy_tr']}")
+    print(f"  매도 TR    : {info['sell_tr']}")
     print(f"  정정취소 TR: {info['cancel_tr']}")
 
     if fill:

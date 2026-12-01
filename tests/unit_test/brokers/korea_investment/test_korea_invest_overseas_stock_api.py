@@ -50,7 +50,7 @@ def overseas_api(overseas_env):
             "order_buy_real": "TTTT1002U",
             "order_buy_paper": "VTTT1002U",
             "order_sell_real": "TTTT1006U",
-            "order_sell_paper": "VTTT1006U",
+            "order_sell_paper": "VTTT1001U",
             "order_rvsecncl_real": "TTTT1004U",
             "order_rvsecncl_paper": "VTTT1004U",
         }

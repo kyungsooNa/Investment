@@ -174,7 +174,7 @@ def test_overseas_us_order_tr_ids_use_regular_session_with_mock(mock_env):
 
     # 모의투자 (mock_env.is_paper_trading=True)
     assert provider.overseas_stock_order(is_buy=True) == "VTTT1002U"
-    assert provider.overseas_stock_order(is_buy=False) == "VTTT1006U"
+    assert provider.overseas_stock_order(is_buy=False) == "VTTT1001U"
     assert provider.overseas_stock_order_rvsecncl() == "VTTT1004U"
 
     # 실전투자
