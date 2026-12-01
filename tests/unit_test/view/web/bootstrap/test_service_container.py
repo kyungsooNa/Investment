@@ -1084,7 +1084,7 @@ def test_intraday_vbo_built_with_order_path_locked(patched_service_container_dep
     )
 
     with patch("view.web.bootstrap.overseas_bootstrap.OverseasPositionSizingService", autospec=True), \
-         patch("view.web.bootstrap.overseas_bootstrap.OverseasCandidateService", autospec=True), \
+         patch("view.web.bootstrap.overseas_bootstrap.OverseasCandidateService", autospec=True) as candidate_cls, \
          patch("view.web.bootstrap.overseas_bootstrap.OverseasVBODryRunService", autospec=True), \
          patch("view.web.bootstrap.overseas_bootstrap.OverseasDryRunTask", autospec=True), \
          patch("view.web.bootstrap.overseas_bootstrap.OverseasOrderExecutionService", autospec=True) as order_cls, \
@@ -1095,6 +1095,9 @@ def test_intraday_vbo_built_with_order_path_locked(patched_service_container_dep
     assert order_cls.call_args.kwargs["live_enabled"] is False
     assert svc_cls.call_args.kwargs["top_n"] == 7
     assert ctx.overseas_intraday_task is task_cls.return_value
+    shared_query = svc_cls.call_args.kwargs["stock_query_service"]
+    assert candidate_cls.call_args.kwargs["stock_query_service"] is shared_query
+    assert task_cls.call_args.kwargs["ohlcv_cache"] is shared_query
     # 장중 paper 저널은 국내 event_shadow 와 버퍼를 공유하면 안 된다 —
     # 틱마다 flush 하므로 공유 시 남의 기록이 US 거래일 파일로 딸려간다.
     paper_journal = order_cls.call_args.kwargs["journal"]

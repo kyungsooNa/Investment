@@ -14,7 +14,7 @@ def build_rsi2_shadow(ctx, cfg, primary, common, calendar, journal):
     return OverseasIntradayRSI2ShadowService(
         primary_service=primary,
         candidate_service=ctx.overseas_intraday_candidate_service,
-        stock_query_service=ctx.stock_query_service,
+        stock_query_service=common["stock_query_service"],
         order_execution_service=orders,
         session_volume_service=common["session_volume_service"],
         market_clock=common["market_clock"],
