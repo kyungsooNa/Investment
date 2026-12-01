@@ -163,6 +163,7 @@ def build_forecast_features(us: Dict[str, Sequence[dict]], prev_date: str, date:
 
 
 TRACK_WINDOW = 20
+SIGNAL_POLICY_VERSION = 2
 
 
 def actual_changes(rows: Sequence[dict], before: str) -> Dict[str, float]:
@@ -257,6 +258,18 @@ def summarize_body_track(history: Dict[str, dict], code: str,
         history, code, probability_key="body_probability", actual_key="actual_body_change",
         window=window, hit_fn=_is_body_hit,
     )
+
+
+def summarize_policy_track(history: Dict[str, dict], code: str, *, body: bool,
+                           window: Optional[int] = TRACK_WINDOW) -> Dict[str, int]:
+    """새 기준으로 실제 기록된 방향 신호만 집계한다. 이전 기록은 소급하지 않는다."""
+    eligible = {
+        day: {code: record[code]} for day, record in history.items()
+        if code in record and record[code].get("signal_policy_version") == SIGNAL_POLICY_VERSION
+        and (not body or record[code].get("body_signal") is True)
+    }
+    return (summarize_body_track(eligible, code, window) if body
+            else summarize_track(eligible, code, window))
 
 
 def _describe_error(exc: Exception) -> str:
@@ -460,22 +473,33 @@ class PremarketDirectionService:
                     entry["actual_body_change"] = body_actuals[code][date]
         today_record = history.setdefault(today, {})
         for t in targets:
-            entry = today_record.setdefault(
-                t["code"], {"actual_change": None, "actual_body_change": None},
-            )
-            entry["probability"] = t["probability"]
-            entry["body_probability"] = t["body_probability"]
+            entry = today_record.get(t["code"])
+            if entry is None:
+                today_record[t["code"]] = {
+                    "actual_change": None, "actual_body_change": None,
+                    "probability": t["probability"], "body_probability": t["body_probability"],
+                    "body_signal": t["body_signal"],
+                    "signal_policy_version": SIGNAL_POLICY_VERSION,
+                }
+            else:
+                # 같은 날 재조회로 최초 장전 예측이나 적용 기준을 바꾸지 않는다.
+                t["probability"] = entry["probability"]
+                t["body_probability"] = entry.get("body_probability", t["body_probability"])
+                t["outlook"] = _outlook(t["probability"])
+                t["body_signal"] = (entry.get("signal_policy_version") == SIGNAL_POLICY_VERSION
+                                    and entry.get("body_signal") is True)
+                t["body_outlook"] = (_body_outlook(t["body_probability"], t["code"])
+                                     if t["body_signal"] else "판단 보류")
         self._save_history(history)
 
         for t in targets:
-            t["track"] = summarize_track(history, t["code"])
-            t["body_track"] = summarize_body_track(history, t["code"])
+            t["track"] = summarize_policy_track(history, t["code"], body=False)
+            t["body_track"] = summarize_policy_track(history, t["code"], body=True)
             past = [d for d in sorted(history, reverse=True)
-                    if d < today and history[d].get(t["code"], {}).get("actual_change") is not None]
+                    if d < today
+                    and history[d].get(t["code"], {}).get("signal_policy_version") == SIGNAL_POLICY_VERSION
+                    and history[d][t["code"]].get("actual_change") is not None]
             t["previous"] = {"date": past[0], **history[past[0]][t["code"]]} if past else None
-            if t["previous"] and t["previous"].get("body_probability") is not None:
-                t["previous"]["body_signal"] = _body_signal(
-                    t["code"], t["previous"]["body_probability"])
 
     def _load_history(self) -> Dict[str, dict]:
         if self._history_path is None or not self._history_path.exists():
@@ -533,7 +557,8 @@ class PremarketDirectionService:
             error = _describe_error(exc)
             self._logger.warning("장마감 종가 예측 채점 실패 (%s): %s", date, error)
             return {"ok": False, "date": date, "error": error}
-        if notify and result.get("targets") and self._notification_service is not None:
+        if (notify and any(t.get("direction_signal") for t in result.get("targets", []))
+                and self._notification_service is not None):
             await self._notify_result(result)
         return result
 
@@ -567,6 +592,7 @@ class PremarketDirectionService:
         targets = []
         for code, entry in record.items():
             direction_hit = _is_hit(entry["probability"], entry["actual_change"])
+            direction_signal = entry.get("signal_policy_version") == SIGNAL_POLICY_VERSION
             target = {
                 "code": code,
                 "name": names.get(code, code),
@@ -574,36 +600,39 @@ class PremarketDirectionService:
                 "actual_change": entry["actual_change"],
                 "hit": direction_hit,  # 기존 소비자 호환
                 "direction_hit": direction_hit,
-                "track": summarize_track(history, code),
-                "total": summarize_track(history, code, window=None),
+                "direction_signal": direction_signal,
+                "track": summarize_policy_track(history, code, body=False),
+                "total": summarize_policy_track(history, code, body=False, window=None),
             }
             if entry.get("body_probability") is not None:
                 body_hit = _is_body_hit(entry["body_probability"], entry["actual_body_change"])
-                body_signal = _body_signal(code, entry["body_probability"])
+                body_signal = direction_signal and entry.get("body_signal") is True
                 target.update({
                     "body_probability": entry["body_probability"],
                     "actual_body_change": entry["actual_body_change"],
                     "body_hit": body_hit,
                     "body_signal": body_signal,
-                    "body_track": summarize_body_track(history, code),
-                    "body_total": summarize_body_track(history, code, window=None),
-                    "score": {"hits": int(direction_hit) + int(body_hit and body_signal),
-                              "total": 1 + int(body_signal)},
+                    "body_track": summarize_policy_track(history, code, body=True),
+                    "body_total": summarize_policy_track(history, code, body=True, window=None),
+                    "score": {"hits": int(direction_hit and direction_signal) + int(body_hit and body_signal),
+                              "total": int(direction_signal) + int(body_signal)},
                 })
             else:
-                target["score"] = {"hits": int(direction_hit), "total": 1}
+                target["score"] = {"hits": int(direction_hit and direction_signal),
+                                   "total": int(direction_signal)}
             targets.append(target)
         return {"ok": True, "date": date, "targets": targets}
 
     async def _notify_result(self, result: dict) -> None:
-        direction_hits = sum(t["direction_hit"] for t in result["targets"])
+        direction_targets = [t for t in result["targets"] if t["direction_signal"]]
+        direction_hits = sum(t["direction_hit"] for t in direction_targets)
         body_targets = [t for t in result["targets"] if t.get("body_signal")]
         body_hits = sum(t["body_hit"] for t in body_targets)
         hits = direction_hits + body_hits
-        total = len(result["targets"]) + len(body_targets)
+        total = len(direction_targets) + len(body_targets)
         lines = [
             f"🎯 오늘 방향 신호 {hits}/{total} 적중\n"
-            f"전일 대비 {direction_hits}/{len(result['targets'])} · "
+            f"전일 대비 {direction_hits}/{len(direction_targets)} · "
             f"양음봉 {body_hits}/{len(body_targets)}"
         ]
         for t in result["targets"]:
@@ -612,7 +641,7 @@ class PremarketDirectionService:
                                   else f"📉 하락 마감 {(1 - probability) * 100:.0f}%")
             direction_actual = ("📈 상승" if t["actual_change"] > 0 else
                                 "📉 하락" if t["actual_change"] < 0 else "➖ 보합")
-            direction_mark = "✅ 적중" if t["direction_hit"] else "❌ 실패"
+            direction_mark = ("✅ 적중" if t["direction_hit"] else "❌ 실패") if t["direction_signal"] else "참고"
             if "body_probability" in t:
                 body_probability = t["body_probability"]
                 body_forecast = (f"📈 양봉 {body_probability * 100:.0f}%" if body_probability >= 0.5
@@ -633,7 +662,7 @@ class PremarketDirectionService:
                     f"  {direction_mark} | 전일 대비: {direction_forecast} → 실제 "
                     f"{direction_actual}({t['actual_change'] * 100:+.2f}%)"
                 )
-        lines.append("누적 원시 모델 적중 (판단 보류 포함)")
+        lines.append("새 기준 누적 신호 적중")
         for t in result["targets"]:
             if "body_total" in t:
                 lines.append(
@@ -647,7 +676,7 @@ class PremarketDirectionService:
             category=NotificationCategory.STRATEGY,
             level=NotificationLevel.INFO,
             title=(f"🎯 장마감 양음봉·종가 예측 결과 ({result['date']}) — "
-                   f"방향 신호 {hits}/{total} 적중 · 전일 대비 {direction_hits}/{len(result['targets'])} · "
+                   f"방향 신호 {hits}/{total} 적중 · 전일 대비 {direction_hits}/{len(direction_targets)} · "
                    f"양음봉 {body_hits}/{len(body_targets)}"),
             message="\n".join(lines),
             metadata={
@@ -656,7 +685,7 @@ class PremarketDirectionService:
                 "hits": {
                     t["code"]: {
                         "body": t.get("body_hit") if t.get("body_signal") else None,
-                        "direction": t["direction_hit"],
+                        "direction": t["direction_hit"] if t["direction_signal"] else None,
                     } for t in result["targets"]
                 },
             },
@@ -688,7 +717,7 @@ class PremarketDirectionService:
                     actual_body = "양봉" if past["actual_body_change"] > 0 else "음봉" if past["actual_body_change"] < 0 else "도지"
                     body_result = (
                         "적중" if _is_body_hit(past["body_probability"], past["actual_body_change"]) else "실패"
-                    ) if _body_signal(t["code"], past["body_probability"]) else "참고용"
+                    ) if past.get("body_signal") else "참고용"
                     lines.append(
                         f"• {t['name']}\n"
                         f"  양음봉: {describe_body(past['body_probability'])} → 실제 {actual_body} "
@@ -705,7 +734,7 @@ class PremarketDirectionService:
                     )
         tracked = [t for t in result["targets"] if t.get("track", {}).get("n") or t.get("body_track", {}).get("n")]
         if tracked:
-            lines.append(f"\n최근 최대 {TRACK_WINDOW}회 원시 모델 적중 (판단 보류 포함, 기록된 날 기준)")
+            lines.append(f"\n최근 최대 {TRACK_WINDOW}회 새 기준 신호 적중 (기록된 날 기준)")
             for t in tracked:
                 body = t.get("body_track", {"hits": 0, "n": 0})
                 lines.append(
@@ -717,6 +746,8 @@ class PremarketDirectionService:
                                          t.get("body_track", {}).get("n", 0)) if n)
             if sample_count < TRACK_WINDOW:
                 lines.append(f"※ 기록 {sample_count}회는 확률 정확도를 판단하기에 부족")
+        else:
+            lines.append("\n새 기준 적중 기록 쌓는 중")
         message = "\n".join(lines) + (
             "\n※ 양음봉은 종가>시가, 전일 대비는 종가>전일종가 기준. 확률은 보정 검증 전 모델 추정치이며 각각 별도 모델·적중률. "
             "양음봉 예측은 과거 약 50% 수준이라 단독 진입 근거 아님"

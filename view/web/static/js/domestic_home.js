@@ -157,10 +157,10 @@ function _describePremarketBodyProb(probability) {
 function _premarketTrackText(target) {
     const track = target.track || {};
     const bodyTrack = target.body_track || {};
-    if (!track.n && !bodyTrack.n) return '적중률 기록 쌓는 중';
+    if (!track.n && !bodyTrack.n) return '새 기준 적중 기록 쌓는 중';
     const parts = [];
-    if (bodyTrack.n) parts.push(`양음봉 최근 ${bodyTrack.n}일 ${bodyTrack.hits}/${bodyTrack.n}`);
-    if (track.n) parts.push(`전일방향 최근 ${track.n}일 ${track.hits}/${track.n}`);
+    if (bodyTrack.n) parts.push(`새 기준 양음봉 최근 ${bodyTrack.n}회 ${bodyTrack.hits}/${bodyTrack.n}`);
+    if (track.n) parts.push(`새 기준 전일방향 최근 ${track.n}회 ${track.hits}/${track.n}`);
     const prev = target.previous;
     if (prev && prev.actual_change !== null && prev.actual_change !== undefined) {
         const hit = (Number(prev.probability) > 0.5) === (Number(prev.actual_change) > 0);
@@ -205,7 +205,7 @@ function _renderPremarketDirection(box, data) {
     }).join('');
     box.innerHTML = `${targets}
         <ul class="premarket-direction-features">${features}</ul>
-        <p class="small">양음봉은 종가&gt;시가, 전일방향은 종가&gt;${escapeHtml(data.base_date || '')} 종가 기준 · 확률은 등락 폭 아님 · 각각 별도 모델·적중률 · 판단 보류의 양음봉 확률과 과거 적중률은 참고용</p>`;
+        <p class="small">양음봉은 종가&gt;시가, 전일방향은 종가&gt;${escapeHtml(data.base_date || '')} 종가 기준 · 확률은 등락 폭 아님 · 적중 횟수는 새 기준으로 기록한 신호만 집계 · 판단 보류의 양음봉 확률은 참고용</p>`;
 }
 
 async function loadPremarketDirection() {

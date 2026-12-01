@@ -51,7 +51,7 @@ const PREMARKET_REPORT = {
       { code: "KOSPI", name: "코스피", probability: 0.723, outlook: "상승 우세",
         body_probability: 0.58, body_outlook: "판단 보류", body_signal: false, train_days: 1450,
         track: { n: 20, hits: 15, confident_n: 12, confident_hits: 10 },
-        body_track: { n: 20, hits: 11, confident_n: 4, confident_hits: 2 },
+        body_track: { n: 0, hits: 0, confident_n: 0, confident_hits: 0 },
         previous: { date: "2026-11-18", probability: 0.65, actual_change: 0.0045,
           body_probability: 0.4, body_signal: false, actual_body_change: -0.003 } },
       { code: "000660", name: "SK하이닉스", probability: 0.31, outlook: "하락 우세",
@@ -195,10 +195,10 @@ test("장전 양음봉과 전일 대비 방향 확률을 각각 대상별 표시
   assert(rows[1].textContent.includes("전일 대비 ▼ 하락 마감 69%"), "하이닉스 전일 방향 확률 누락");
   assert(!rows[1].textContent.includes("31%"), "하락 우세인데 상승 확률로 표기");
   assert(rows[1].querySelector(".premarket-direction-prob.text-blue") !== null, "하락 우세 색상 누락");
-  assert(rows[0].textContent.includes("양음봉 최근 20일 11/20"), "양음봉 적중률 누락");
-  assert(rows[0].textContent.includes("전일방향 최근 20일 15/20"), "전일방향 적중률 누락");
+  assert(!rows[0].textContent.includes("양음봉 최근"), "보류한 양음봉을 새 적중률에 포함");
+  assert(rows[0].textContent.includes("새 기준 전일방향 최근 20회 15/20"), "새 기준 적중률 누락");
   assert(rows[0].textContent.includes("전일 음봉 60% → 음봉 참고 / 전일 대비 ▲ 상승 마감 65% → +0.45% 적중"), "전 거래일 결과 누락");
-  assert(rows[1].textContent.includes("기록 쌓는 중"), "기록 없음 안내 누락");
+  assert(rows[1].textContent.includes("새 기준 적중 기록 쌓는 중"), "새 기준 기록 없음 안내 누락");
   assert(box.textContent.includes("S&P500") && box.textContent.includes("+1.23%"), "지표 등락 누락");
   assert(box.textContent.includes("-5.10%"), "음수 지표 누락");
   assert(box.textContent.includes("2026-11-18"), "기준일 누락");
