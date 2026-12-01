@@ -341,7 +341,7 @@ class OverseasBootstrap:
 
         **잠금 사유 (2026-08-30 갱신 — 종전 사유 두 가지는 모두 낡았다)**:
         ① "해외 주문 TR 은 실전만 존재" 는 사실이 아니다. #606 에서 정규장 TR 로 바꾸며
-        모의 쌍(VTTT1002U/VTTT1006U/VTTT1004U)이 추가됐고 `trid_provider` 가
+        모의 쌍(VTTT1002U/VTTT1001U/VTTT1004U)이 추가됐고 `trid_provider` 가
         `is_paper_trading` 으로 분기한다. ② "Phase 5(canary/kill-switch/reconcile) 미완"
         도 아니다 — #934(영속화·kill switch·USD 리스크게이트·청산 재시도)와
         #935(개장/체결 대사 자동화·리스크 기반 사이징)로 안전장치는 배선됐다.
