@@ -15,6 +15,7 @@ from services.premarket_direction_service import (
     TARGETS,
     DailyHistoryFetcher,
     PremarketDirectionService,
+    _body_signal,
     build_forecast_features,
     summarize_body_track,
     summarize_track,
@@ -126,6 +127,14 @@ def test_build_forecast_features_uses_sessions_after_previous_korean_close():
     assert feats == {"spx": pytest.approx(0.03)}
 
 
+def test_body_signal_requires_historical_skill_and_clear_probability():
+    assert _body_signal("KOSPI", 0.99) is False
+    assert _body_signal("KOSDAQ", 0.01) is False
+    assert _body_signal("000660", 0.59) is False
+    assert _body_signal("000660", 0.60) is True
+    assert _body_signal("000660", 0.40) is True
+
+
 @pytest.mark.asyncio
 async def test_refresh_predicts_up_after_strong_us_session_and_notifies():
     notifier = MagicMock()
@@ -142,7 +151,10 @@ async def test_refresh_predicts_up_after_strong_us_session_and_notifies():
         assert target["probability"] > 0.6
         assert target["outlook"] == "상승 우세"
         assert 0.0 <= target["body_probability"] <= 1.0
-        assert target["body_outlook"] in {"양봉 우세", "음봉 우세", "중립"}
+        assert target["body_outlook"] in {"양봉 우세", "음봉 우세", "판단 보류"}
+        assert target["body_signal"] is (target["code"] == "000660" and (
+            target["body_probability"] >= 0.6 or target["body_probability"] <= 0.4
+        ))
         assert target["train_days"] >= 250
     assert {f["name"] for f in result["features"]} == {"sox", "ndx", "spx", "ewy", "vix", "usdkrw", "mu"}
     spx = next(f for f in result["features"] if f["name"] == "spx")
@@ -154,7 +166,7 @@ async def test_refresh_predicts_up_after_strong_us_session_and_notifies():
     assert kwargs["category"] == NotificationCategory.STRATEGY
     assert "종가" in kwargs["title"]
     assert kwargs["message"].index("  양음봉:") < kwargs["message"].index("  전일 대비:")
-    assert "• 코스피\n  양음봉: 양봉" in kwargs["message"]
+    assert "• 코스피\n  양음봉: 판단 보류 (모델 추정 양봉" in kwargs["message"]
     assert "전일 대비: ▲ 상승 마감" in kwargs["message"]
     assert "코스닥" in kwargs["message"] and "SK하이닉스" in kwargs["message"]
     assert kwargs["metadata"]["event"] == "premarket_direction_forecast"
@@ -407,7 +419,7 @@ async def test_notification_goes_external_with_track_and_previous_result(tmp_pat
     hynix_change = fetcher.kr[-1]["close"] / fetcher.kr[-2]["close"] - 1
     hynix_result = "적중" if hynix_change < 0 else "실패"
     assert f"• SK하이닉스: 전일 대비 ▼ 하락 마감 80% → 실제 {hynix_change * 100:+.2f}% {hynix_result}" in message
-    assert "최근 최대 20회 예측 적중 (기록된 날 기준)" in message
+    assert "최근 최대 20회 원시 모델 적중 (판단 보류 포함, 기록된 날 기준)" in message
     assert "• 코스피: 양음봉 0/0일 · 전일 대비 1/1일" in message
 
 
@@ -432,11 +444,24 @@ async def test_notification_separates_forecast_previous_results_and_sample_sizes
 
     message = notifier.emit.await_args.kwargs["message"]
     assert "오늘 예측\n기준: 양음봉은 당일 시가, 전일 대비는 2026-11-23 종가" in message
-    assert "코스피\n  양음봉: 음봉 52% (중립)\n  전일 대비: ▲ 상승 마감 99% (상승 우세)" in message
-    assert "전 거래일 결과 (2026-11-23)\n• 코스피\n  양음봉: 음봉 51% → 실제 음봉 적중\n  전일 대비: ▼ 하락 마감 97% → 실제 -3.31% 적중" in message
-    assert "최근 최대 20회 예측 적중 (기록된 날 기준)\n• 코스피: 양음봉 1/1일 · 전일 대비 1/1일" in message
+    assert "코스피\n  양음봉: 판단 보류 (모델 추정 음봉 52%, 참고용)\n  전일 대비: ▲ 상승 마감 99% (상승 우세)" in message
+    assert "전 거래일 결과 (2026-11-23)\n• 코스피\n  양음봉: 음봉 51% → 실제 음봉 참고용\n  전일 대비: ▼ 하락 마감 97% → 실제 -3.31% 적중" in message
+    assert "최근 최대 20회 원시 모델 적중 (판단 보류 포함, 기록된 날 기준)\n• 코스피: 양음봉 1/1일 · 전일 대비 1/1일" in message
     assert "기록 1회는 확률 정확도를 판단하기에 부족" in message
     assert "밤사이 입력 지표\n• 필라델피아 반도체(SOX) +14.03%" in message
+
+
+@pytest.mark.asyncio
+async def test_notification_keeps_clear_hynix_body_signal():
+    notifier = MagicMock(emit=AsyncMock())
+    svc = _service(FakeFetcher(today_open=None), notifier=notifier)
+    await svc._notify({
+        "base_date": "2026-11-18", "features": [],
+        "targets": [{"code": "000660", "name": "SK하이닉스",
+                     "body_probability": 0.38, "body_outlook": "음봉 우세",
+                     "body_signal": True, "probability": 0.73, "outlook": "상승 우세"}],
+    })
+    assert "양음봉: 음봉 62% (음봉 우세)" in notifier.emit.await_args.kwargs["message"]
 
 
 @pytest.mark.asyncio
@@ -485,11 +510,13 @@ async def test_report_close_fills_today_actual_and_notifies_hit_and_totals(tmp_p
     kospi = next(t for t in result["targets"] if t["code"] == "KOSPI")
     assert kospi["direction_hit"] is True                            # 하락 77% 예측 → -2% 마감
     assert kospi["body_hit"] is True                                 # 양봉 80% 예측 → 실제 양봉
-    assert kospi["score"] == {"hits": 2, "total": 2}
+    assert kospi["body_signal"] is False
+    assert kospi["score"] == {"hits": 1, "total": 1}
     assert kospi["total"] == {"n": 2, "hits": 2, "confident_n": 2, "confident_hits": 2}
     hynix = next(t for t in result["targets"] if t["code"] == "000660")
     assert hynix["direction_hit"] is False                           # 상승 70% 예측 → -2% 마감
     assert hynix["body_hit"] is True
+    assert hynix["body_signal"] is True
     assert hynix["score"] == {"hits": 1, "total": 2}
 
     kwargs = notifier.emit.await_args.kwargs
@@ -497,10 +524,10 @@ async def test_report_close_fills_today_actual_and_notifies_hit_and_totals(tmp_p
     assert kwargs["metadata"]["event"] == "premarket_direction_result"
     assert kwargs["title"].startswith("🎯 장마감 양음봉·종가 예측 결과")
     message = kwargs["message"]
-    assert "🎯 오늘 3/4 적중\n전일 대비 1/2 · 양음봉 2/2" in message
-    assert "• 코스피  🎯 2/2\n  ✅ 적중 | 양음봉: 📈 양봉 80% → 실제 📈 양봉(+1.03%)\n  ✅ 적중 | 전일 대비: 📉 하락 마감 77% → 실제 📉 하락(-2.00%)" in message
+    assert "🎯 오늘 방향 신호 2/3 적중\n전일 대비 1/2 · 양음봉 1/1" in message
+    assert "• 코스피  🎯 1/1\n  참고 | 양음봉: 📈 양봉 80% → 실제 📈 양봉(+1.03%)\n  ✅ 적중 | 전일 대비: 📉 하락 마감 77% → 실제 📉 하락(-2.00%)" in message
     assert "• SK하이닉스  🎯 1/2\n  ✅ 적중 | 양음봉: 📈 양봉 80% → 실제 📈 양봉(+1.03%)\n  ❌ 실패 | 전일 대비: 📈 상승 마감 70% → 실제 📉 하락(-2.00%)" in message
-    assert "누적 (기록된 예측 기준)\n• 코스피: 양음봉 1/1일 · 전일 대비 2/2일" in message
+    assert "누적 원시 모델 적중 (판단 보류 포함)\n• 코스피: 양음봉 1/1일 · 전일 대비 2/2일" in message
     assert "※ 양음봉 등락률은 당일 시가, 전일 대비 등락률은 전 거래일 종가 기준" in message
 
 
