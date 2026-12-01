@@ -15,9 +15,11 @@ from services.premarket_direction_service import (
     TARGETS,
     DailyHistoryFetcher,
     PremarketDirectionService,
+    SIGNAL_POLICY_VERSION,
     _body_signal,
     build_forecast_features,
     summarize_body_track,
+    summarize_policy_track,
     summarize_track,
 )
 
@@ -362,6 +364,28 @@ def test_summarize_body_track_counts_candle_direction_independently():
     }
 
 
+def test_policy_track_counts_only_recorded_new_signals():
+    history = {
+        "2026-11-30": {"000660": {"probability": 0.9, "actual_change": 0.01,
+                                    "body_probability": 0.8, "actual_body_change": 0.01}},
+        "2026-12-01": {"000660": {"probability": 0.9, "actual_change": 0.01,
+                                    "body_probability": 0.8, "actual_body_change": 0.01}},
+        "2026-12-02": {"000660": {"signal_policy_version": SIGNAL_POLICY_VERSION,
+                                    "probability": 0.7, "actual_change": 0.01,
+                                    "body_probability": 0.7, "body_signal": True,
+                                    "actual_body_change": 0.01}},
+        "2026-12-03": {"000660": {"signal_policy_version": SIGNAL_POLICY_VERSION,
+                                    "probability": 0.3, "actual_change": 0.01,
+                                    "body_probability": 0.8, "body_signal": False,
+                                    "actual_body_change": -0.01}},
+    }
+    assert summarize_policy_track(history, "000660", body=False)["hits"] == 1
+    assert summarize_policy_track(history, "000660", body=False)["n"] == 2
+    assert summarize_policy_track(history, "000660", body=True)["hits"] == 1
+    assert summarize_policy_track(history, "000660", body=True)["n"] == 1
+    assert summarize_policy_track(history, "KOSPI", body=True)["n"] == 0
+
+
 @pytest.mark.asyncio
 async def test_refresh_records_prediction_and_fills_past_actual_change(tmp_path):
     path = tmp_path / "history.json"
@@ -380,11 +404,29 @@ async def test_refresh_records_prediction_and_fills_past_actual_change(tmp_path)
     today = saved["2026-11-19"]
     assert today["KOSPI"]["probability"] == pytest.approx(result["targets"][0]["probability"])
     assert today["KOSPI"]["body_probability"] == pytest.approx(result["targets"][0]["body_probability"])
+    assert today["KOSPI"]["signal_policy_version"] == SIGNAL_POLICY_VERSION
+    assert today["KOSPI"]["body_signal"] is False
     assert today["KOSPI"]["actual_change"] is None
     assert today["KOSPI"]["actual_body_change"] is None
     kospi = result["targets"][0]
-    assert kospi["track"]["n"] == 1
-    assert kospi["previous"] == {"date": "2026-11-18", "probability": 0.8, "actual_change": pytest.approx(chg_1118)}
+    assert kospi["track"]["n"] == 0
+    assert kospi["previous"] is None
+
+
+@pytest.mark.asyncio
+async def test_refresh_does_not_reclassify_existing_forecast_as_new_policy(tmp_path):
+    path = tmp_path / "history.json"
+    path.write_text(json.dumps({"2026-11-19": {"000660": {
+        "probability": 0.73, "body_probability": 0.38,
+        "actual_change": None, "actual_body_change": None,
+    }}}), encoding="utf-8")
+    result = await _service(FakeFetcher(today_open=None), history_path=path).refresh(notify=False)
+    entry = json.loads(path.read_text(encoding="utf-8"))["2026-11-19"]["000660"]
+    assert "signal_policy_version" not in entry
+    assert entry["probability"] == 0.73
+    assert result["targets"][2]["body_signal"] is False
+    assert result["targets"][2]["track"]["n"] == 0
+    assert result["targets"][2]["previous"] is None
 
 
 @pytest.mark.asyncio
@@ -401,8 +443,10 @@ async def test_intraday_today_bar_is_not_taken_as_actual_close(tmp_path):
 async def test_notification_goes_external_with_track_and_previous_result(tmp_path):
     path = tmp_path / "history.json"
     path.write_text(json.dumps({
-        "2026-11-18": {"KOSPI": {"probability": 0.8, "actual_change": 0.0045},
-                       "000660": {"probability": 0.2, "actual_change": 0.003}},
+        "2026-11-18": {"KOSPI": {"signal_policy_version": SIGNAL_POLICY_VERSION,
+                                   "probability": 0.8, "actual_change": 0.0045},
+                       "000660": {"signal_policy_version": SIGNAL_POLICY_VERSION,
+                                  "probability": 0.2, "actual_change": 0.003}},
     }), encoding="utf-8")
     notifier = MagicMock()
     notifier.emit = AsyncMock()
@@ -419,7 +463,7 @@ async def test_notification_goes_external_with_track_and_previous_result(tmp_pat
     hynix_change = fetcher.kr[-1]["close"] / fetcher.kr[-2]["close"] - 1
     hynix_result = "적중" if hynix_change < 0 else "실패"
     assert f"• SK하이닉스: 전일 대비 ▼ 하락 마감 80% → 실제 {hynix_change * 100:+.2f}% {hynix_result}" in message
-    assert "최근 최대 20회 원시 모델 적중 (판단 보류 포함, 기록된 날 기준)" in message
+    assert "최근 최대 20회 새 기준 신호 적중 (기록된 날 기준)" in message
     assert "• 코스피: 양음봉 0/0일 · 전일 대비 1/1일" in message
 
 
@@ -446,7 +490,7 @@ async def test_notification_separates_forecast_previous_results_and_sample_sizes
     assert "오늘 예측\n기준: 양음봉은 당일 시가, 전일 대비는 2026-11-23 종가" in message
     assert "코스피\n  양음봉: 판단 보류 (모델 추정 음봉 52%, 참고용)\n  전일 대비: ▲ 상승 마감 99% (상승 우세)" in message
     assert "전 거래일 결과 (2026-11-23)\n• 코스피\n  양음봉: 음봉 51% → 실제 음봉 참고용\n  전일 대비: ▼ 하락 마감 97% → 실제 -3.31% 적중" in message
-    assert "최근 최대 20회 원시 모델 적중 (판단 보류 포함, 기록된 날 기준)\n• 코스피: 양음봉 1/1일 · 전일 대비 1/1일" in message
+    assert "최근 최대 20회 새 기준 신호 적중 (기록된 날 기준)\n• 코스피: 양음봉 1/1일 · 전일 대비 1/1일" in message
     assert "기록 1회는 확률 정확도를 판단하기에 부족" in message
     assert "밤사이 입력 지표\n• 필라델피아 반도체(SOX) +14.03%" in message
 
@@ -461,7 +505,9 @@ async def test_notification_keeps_clear_hynix_body_signal():
                      "body_probability": 0.38, "body_outlook": "음봉 우세",
                      "body_signal": True, "probability": 0.73, "outlook": "상승 우세"}],
     })
-    assert "양음봉: 음봉 62% (음봉 우세)" in notifier.emit.await_args.kwargs["message"]
+    message = notifier.emit.await_args.kwargs["message"]
+    assert "양음봉: 음봉 62% (음봉 우세)" in message
+    assert "새 기준 적중 기록 쌓는 중" in message
 
 
 @pytest.mark.asyncio
@@ -490,11 +536,14 @@ async def test_report_close_fills_today_actual_and_notifies_hit_and_totals(tmp_p
     prev_close = fetcher.kr[-2]["close"]
     fetcher.kr[-1].update(open=prev_close * 0.97, close=prev_close * 0.98)  # 전일 대비 -2%, 양봉
     path.write_text(json.dumps({
-        "2026-11-18": {"KOSPI": {"probability": 0.6, "actual_change": 0.01}},
+        "2026-11-18": {"KOSPI": {"signal_policy_version": SIGNAL_POLICY_VERSION,
+                                   "probability": 0.6, "actual_change": 0.01}},
         "2026-11-19": {
-            "KOSPI": {"probability": 0.23, "body_probability": 0.8,
+            "KOSPI": {"signal_policy_version": SIGNAL_POLICY_VERSION,
+                      "probability": 0.23, "body_probability": 0.8, "body_signal": False,
                       "actual_change": None, "actual_body_change": None},
-            "000660": {"probability": 0.7, "body_probability": 0.8,
+            "000660": {"signal_policy_version": SIGNAL_POLICY_VERSION,
+                       "probability": 0.7, "body_probability": 0.8, "body_signal": True,
                        "actual_change": None, "actual_body_change": None},
         },
     }), encoding="utf-8")
@@ -527,7 +576,7 @@ async def test_report_close_fills_today_actual_and_notifies_hit_and_totals(tmp_p
     assert "🎯 오늘 방향 신호 2/3 적중\n전일 대비 1/2 · 양음봉 1/1" in message
     assert "• 코스피  🎯 1/1\n  참고 | 양음봉: 📈 양봉 80% → 실제 📈 양봉(+1.03%)\n  ✅ 적중 | 전일 대비: 📉 하락 마감 77% → 실제 📉 하락(-2.00%)" in message
     assert "• SK하이닉스  🎯 1/2\n  ✅ 적중 | 양음봉: 📈 양봉 80% → 실제 📈 양봉(+1.03%)\n  ❌ 실패 | 전일 대비: 📈 상승 마감 70% → 실제 📉 하락(-2.00%)" in message
-    assert "누적 원시 모델 적중 (판단 보류 포함)\n• 코스피: 양음봉 1/1일 · 전일 대비 2/2일" in message
+    assert "새 기준 누적 신호 적중\n• 코스피: 양음봉 0/0일 · 전일 대비 2/2일" in message
     assert "※ 양음봉 등락률은 당일 시가, 전일 대비 등락률은 전 거래일 종가 기준" in message
 
 
@@ -546,6 +595,7 @@ async def test_report_close_replaces_stale_hynix_actuals_from_price_feed(tmp_pat
     }), encoding="utf-8")
 
     result = await _service(fetcher, history_path=path).report_close("2026-11-19", notify=False)
+    assert result["targets"][0]["score"] == {"hits": 0, "total": 0}
 
     saved = json.loads(path.read_text(encoding="utf-8"))
     assert saved["2026-11-18"]["000660"]["actual_change"] == pytest.approx(1085000 / 1113000 - 1)
