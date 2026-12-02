@@ -1345,6 +1345,16 @@ tr:hover { background: rgba(0, 0, 0, 0.03); }
     color: var(--text-secondary);
     line-height: 1.4;
 }
+.notif-result-hit {
+    color: #17633d;
+    background: #e2f5e9;
+    font-weight: 700;
+}
+.notif-result-miss {
+    color: #a61b2b;
+    background: #fde8ea;
+    font-weight: 700;
+}
 
 /* ── Skeleton UI ── */
 @keyframes skeleton-shimmer {
