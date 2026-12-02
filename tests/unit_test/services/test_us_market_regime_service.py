@@ -247,3 +247,43 @@ async def test_refresh_market_timing_bear_message_has_reason():
     assert result == {"US": False}
     message = notif.emit.await_args.kwargs["message"]
     assert "매수 부적합" in message
+
+
+@pytest.mark.asyncio
+async def test_bear_alert_estimates_next_qqq_close_needed_for_entry_gate():
+    notif = MagicMock()
+    notif.emit = AsyncMock()
+    closes = [200.0] * 25 + [198.0] * 5
+    service, _, _ = _svc(closes, notification_service=notif)
+
+    snap = await service.classify("US")
+    assert snap.is_rising is False
+    assert snap.next_bull_close is not None
+    assert snap.next_bull_close > snap.current_close
+    assert service._would_be_rising_next_close(closes, snap.next_bull_close)
+    assert not service._would_be_rising_next_close(closes, snap.next_bull_close - 0.01)
+
+    await service.refresh_market_timing()
+    kwargs = notif.emit.await_args.kwargs
+    assert "미국장 장중 전략 신규 매수 차단" in kwargs["message"]
+    assert f"{snap.next_bull_close:,.2f}" in kwargs["message"]
+    assert "직전 종가 대비" in kwargs["message"]
+    assert "QQQ" in kwargs["message"]
+    assert "개별 전략 조건" in kwargs["message"]
+
+
+@pytest.mark.asyncio
+async def test_bear_alert_does_not_promise_next_day_recovery_after_hard_decline():
+    notif = MagicMock()
+    notif.emit = AsyncMock()
+    service, _, _ = _svc([200.0] * 29 + [150.0], notification_service=notif)
+
+    snap = await service.classify("US")
+    assert snap.is_rising is False
+    assert snap.next_bull_close is None
+
+    await service.refresh_market_timing()
+    message = notif.emit.await_args.kwargs["message"]
+    assert "미국장 장중 전략 신규 매수 차단" in message
+    assert "다음 거래일 종가만으로는 전환 불가" in message
+    assert "직전 종가 대비" not in message
