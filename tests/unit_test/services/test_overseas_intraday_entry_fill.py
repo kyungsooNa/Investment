@@ -45,8 +45,8 @@ def _svc(state_file=None, *, filled=0, qty=3, order_no="0001"):
     orders = MagicMock()
     orders.place_entry = AsyncMock(return_value=_ok(_report(qty, order_no)))
     orders.place_exit = AsyncMock(return_value=_ok({"would_be": False}))
-    orders.get_entry_filled_qty = AsyncMock(return_value=filled)
-    orders.cancel_entry = AsyncMock(return_value=_ok())
+    orders.get_order_filled_qty = AsyncMock(return_value=filled)
+    orders.cancel_order = AsyncMock(return_value=_ok())
     sizing = MagicMock()
     sizing.size = MagicMock(return_value={"qty": qty})
     svc = OverseasIntradayVBOService(
@@ -88,7 +88,7 @@ async def test_would_be_entry_is_not_pending_and_skips_fill_lookup():
     await s.service.on_price("AAA", 107.0)
 
     assert not s.service.get_state()["positions"]["AAA"].get("pending_fill")
-    s.orders.get_entry_filled_qty.assert_not_awaited()
+    s.orders.get_order_filled_qty.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -100,9 +100,9 @@ async def test_fully_filled_entry_is_confirmed_on_next_tick():
     held = s.service.get_state()["positions"]["AAA"]
     assert held["pending_fill"] is False
     assert held["qty"] == 3
-    s.orders.get_entry_filled_qty.assert_awaited_once()
+    s.orders.get_order_filled_qty.assert_awaited_once()
     await s.service.on_price("AAA", 107.5)
-    s.orders.get_entry_filled_qty.assert_awaited_once()  # 확정 후엔 더 조회하지 않는다
+    s.orders.get_order_filled_qty.assert_awaited_once()  # 확정 후엔 더 조회하지 않는다
 
 
 @pytest.mark.asyncio
@@ -114,9 +114,9 @@ async def test_stop_on_unfilled_entry_cancels_order_instead_of_selling():
 
     assert action is None
     s.orders.place_exit.assert_not_awaited()
-    s.orders.cancel_entry.assert_awaited_once()
-    assert s.orders.cancel_entry.await_args.kwargs["qty"] == 3
-    assert s.orders.cancel_entry.await_args.kwargs["order_no"] == "0001"
+    s.orders.cancel_order.assert_awaited_once()
+    assert s.orders.cancel_order.await_args.kwargs["qty"] == 3
+    assert s.orders.cancel_order.await_args.kwargs["order_no"] == "0001"
     assert s.service.get_state()["positions"] == {}
 
 
@@ -124,7 +124,7 @@ async def test_stop_on_unfilled_entry_cancels_order_instead_of_selling():
 async def test_unfilled_entry_is_kept_when_cancel_fails():
     """취소가 거부되면 그 사이 체결됐을 수 있다 — 잊지 않고 다음 틱에 다시 확인한다."""
     s = await _entered(filled=0)
-    s.orders.cancel_entry = AsyncMock(return_value=_fail())
+    s.orders.cancel_order = AsyncMock(return_value=_fail())
 
     assert await s.service.on_price("AAA", 102.0) is None
 
@@ -139,7 +139,7 @@ async def test_stop_on_partial_fill_cancels_rest_and_sells_filled_qty():
     action = await s.service.on_price("AAA", 102.0)
 
     assert action["exit_reason"] == "stop"
-    assert s.orders.cancel_entry.await_args.kwargs["qty"] == 2
+    assert s.orders.cancel_order.await_args.kwargs["qty"] == 2
     assert s.orders.place_exit.await_args.kwargs["qty"] == 1
 
 
@@ -150,7 +150,7 @@ async def test_eod_close_cancels_unfilled_entry():
     assert await s.service.close_all(reason="eod") == []
 
     s.orders.place_exit.assert_not_awaited()
-    s.orders.cancel_entry.assert_awaited_once()
+    s.orders.cancel_order.assert_awaited_once()
     assert s.service.get_state()["positions"] == {}
 
 
@@ -162,7 +162,7 @@ async def test_unknown_fill_keeps_previous_behaviour():
     action = await s.service.on_price("AAA", 102.0)
 
     assert action["exit_reason"] == "stop"
-    s.orders.cancel_entry.assert_not_awaited()
+    s.orders.cancel_order.assert_not_awaited()
     assert s.orders.place_exit.await_args.kwargs["qty"] == 3
 
 
@@ -181,9 +181,9 @@ async def test_expired_unfilled_entry_from_previous_day_is_dropped(tmp_path):
     assert await second.service.on_price("AAA", 105.0) is None
 
     assert second.service.get_state()["positions"] == {}
-    second.orders.cancel_entry.assert_not_awaited()
+    second.orders.cancel_order.assert_not_awaited()
     second.orders.place_exit.assert_not_awaited()
-    assert second.orders.get_entry_filled_qty.await_args.kwargs["order_date"] == "20260512"
+    assert second.orders.get_order_filled_qty.await_args.kwargs["order_date"] == "20260512"
 
 
 @pytest.mark.asyncio

@@ -143,7 +143,7 @@ class OverseasOrderExecutionService:
     def _broker_route_active(self) -> bool:
         return self._broker is not None and (self._live_enabled or self._paper_account_active())
 
-    async def get_entry_filled_qty(
+    async def get_order_filled_qty(
         self, *, code: str, order_no: str, exchange: Optional[OverseasExchange], order_date: str,
     ) -> Optional[int]:
         """주문번호의 누적 체결수량. 조회 실패·주문 미표시·브로커 경로 없음은 None(모름).
@@ -164,7 +164,7 @@ class OverseasOrderExecutionService:
                 end_date=(day + timedelta(days=1)).strftime("%Y%m%d"),
             )
         except Exception as e:
-            self._logger.warning({"event": "overseas_entry_fill_lookup_error",
+            self._logger.warning({"event": "overseas_order_fill_lookup_error",
                                   "code": code, "order_no": order_no, "error": str(e)})
             return None
         if getattr(resp, "rt_cd", None) != ErrorCode.SUCCESS.value:
@@ -172,11 +172,11 @@ class OverseasOrderExecutionService:
         return OverseasFillReconcileService._filled_qty_by_order(
             getattr(resp, "data", None)).get(str(order_no))
 
-    async def cancel_entry(
+    async def cancel_order(
         self, *, code: str, order_no: str, exchange: Optional[OverseasExchange],
         qty: int, limit_price: str,
     ) -> ResCommonResponse:
-        """미체결 진입 주문 잔량 취소. 브로커 경로가 아니면 broker 에 닿지 않는다."""
+        """미체결 주문 잔량 취소(진입·청산 공통). 브로커 경로가 아니면 broker 에 닿지 않는다."""
         if not order_no or not self._broker_route_active():
             return ResCommonResponse(
                 rt_cd=ErrorCode.INVALID_INPUT.value,

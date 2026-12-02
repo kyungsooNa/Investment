@@ -702,3 +702,41 @@ async def test_eod_retry_skips_multiday_strategy():
     await t.task._tick()
 
     multiday.close_all.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_eod_retry_refreshes_held_prices_before_closing():
+    """EOD 구간에선 당일매매 종목을 폴링하지 않는다 — 재시도 전에 시세를 새로 받지 않으면
+    급락 중엔 낡은 가격 기준 지정가가 계속 체결되지 않는다."""
+    day_trade = _strategy("VBO", ["AAA"])
+    day_trade.EOD_EXIT = True
+    day_trade.get_state = MagicMock(return_value={"positions": {"AAA": {"qty": 1}}})
+    day_trade.mark_price = MagicMock()
+    order = []
+    day_trade.mark_price.side_effect = lambda *a: order.append("mark")
+    day_trade.close_all.side_effect = lambda **k: order.append("close") or []
+    t = _multi_task([day_trade], now=_ny(15, 51), price=101.5)
+
+    await t.task._tick()
+    t.broker.get_overseas_price.assert_not_awaited()  # 첫 EOD 패스는 직전 폴링가로 청산
+    await t.task._tick()
+
+    t.broker.get_overseas_price.assert_awaited_once_with("AAA")
+    day_trade.mark_price.assert_called_once_with("AAA", 101.5)
+    assert order == ["close", "mark", "close"]
+
+
+@pytest.mark.asyncio
+async def test_eod_retry_still_closes_when_price_refresh_fails():
+    day_trade = _strategy("VBO", ["AAA"])
+    day_trade.EOD_EXIT = True
+    day_trade.get_state = MagicMock(return_value={"positions": {"AAA": {"qty": 1}}})
+    day_trade.mark_price = MagicMock()
+    t = _multi_task([day_trade], now=_ny(15, 51))
+    t.broker.get_overseas_price = AsyncMock(side_effect=RuntimeError("timeout"))
+
+    await t.task._tick()
+    await t.task._tick()
+
+    day_trade.mark_price.assert_not_called()
+    assert day_trade.close_all.await_count == 2

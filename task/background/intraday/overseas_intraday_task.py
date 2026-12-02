@@ -229,12 +229,21 @@ class OverseasIntradayTask(SchedulableTask):
         첫 청산 실패가 그대로 오버나이트가 된다. 보유가 없는 전략은 건너뛴다.
         """
         exits = 0
+        prices: dict = {}
         for svc in self._strategies:
             if not svc.EOD_EXIT:
                 continue
             positions = (svc.get_state() or {}).get("positions")
             if not isinstance(positions, dict) or not positions:
                 continue
+            # 이 구간엔 당일매매 종목을 폴링하지 않는다 — 낡은 가격 기준 지정가는 급락 중
+            # 계속 체결되지 않으므로 재시도 전에 시세를 새로 받는다(실패하면 직전 가격 유지).
+            for code in positions:
+                if code not in prices:
+                    tick = await self._fetch_tick(code)
+                    prices[code] = tick[0] if tick else None
+                if prices[code] is not None:
+                    svc.mark_price(code, prices[code])
             actions = await self._safe(svc, svc.close_all(reason="eod"), "eod_exit_retry")
             exits += len(actions or [])
         if exits:
