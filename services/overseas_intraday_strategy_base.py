@@ -253,7 +253,7 @@ class OverseasIntradayStrategyBase:
         entry = self._f(held.get("entry_price"))
         if qty <= 0 or entry <= 0:
             return None
-        return {
+        restored = {
             "qty": qty,
             "entry_price": entry,
             "stop_price": self._f(held.get("stop_price")),
@@ -262,6 +262,19 @@ class OverseasIntradayStrategyBase:
             "entry_date": str(held.get("entry_date") or ""),
             "peak_price": self._f(held.get("peak_price")) or entry,
         }
+        if held.get("order_no"):
+            restored.update(self._order_fields(
+                str(held["order_no"]), int(self._f(held.get("order_qty"))) or qty,
+                str(held.get("order_limit") or ""), bool(held.get("pending_fill")),
+            ))
+        return restored
+
+    @staticmethod
+    def _order_fields(order_no: str, order_qty: int, order_limit: str,
+                      pending_fill: bool) -> Dict[str, Any]:
+        """브로커 진입 주문 추적 필드 — 접수 ≠ 체결이라 체결내역으로 확정할 때 쓴다."""
+        return {"order_no": order_no, "order_qty": order_qty,
+                "order_limit": order_limit, "pending_fill": pending_fill}
 
     def _serialize_state(self) -> Dict[str, Any]:
         return {
@@ -277,6 +290,9 @@ class OverseasIntradayStrategyBase:
                     else str(held["exchange"]),
                     "entry_date": held.get("entry_date"),
                     "peak_price": held.get("peak_price"),
+                    **({k: held.get(k) for k in ("order_no", "order_qty", "order_limit",
+                                                 "pending_fill")}
+                       if held.get("order_no") else {}),
                 }
                 for code, held in self._positions.items()
             },
@@ -399,6 +415,9 @@ class OverseasIntradayStrategyBase:
         held = self._positions.get(code)
         if held is not None:
             held["last_price"] = px
+            if held.get("pending_fill") and not await self._settle_pending_fill(
+                    code, held, closing=False):
+                return None
             if px <= held["stop_price"]:
                 return await self._exit(code, px, reason="stop")
             now = self._clock.get_current_kst_time() if self._clock is not None else None
@@ -474,6 +493,14 @@ class OverseasIntradayStrategyBase:
             "last_price": price, "exchange": setup["exchange"],
             "entry_date": self._session_date or "", "peak_price": price,
         }
+        # 브로커 주문번호가 있으면 실제 접수된 지정가다 — 체결은 체결내역으로 확인한다.
+        # would-be(주문번호 없음)는 종전처럼 접수 즉시 보유로 본다.
+        report = getattr(resp, "data", None)
+        order_no = str(getattr(report, "broker_order_no", "") or "")
+        if order_no:
+            self._positions[code].update(self._order_fields(
+                order_no, qty, str(getattr(report, "limit_price", "") or price), True,
+            ))
         self._entered_today.add(code)
         self._persist_state()
         return signal
@@ -481,6 +508,9 @@ class OverseasIntradayStrategyBase:
     async def _exit(self, code: str, price: float, *, reason: str) -> Optional[Dict[str, Any]]:
         held = self._positions.get(code)
         if held is None:
+            return None
+        if held.get("pending_fill") and not await self._settle_pending_fill(
+                code, held, closing=True):
             return None
         entry = held["entry_price"]
         signal = {
@@ -509,6 +539,65 @@ class OverseasIntradayStrategyBase:
         self._positions.pop(code, None)
         self._persist_state()
         return signal
+
+    async def _settle_pending_fill(self, code: str, held: Dict[str, Any], *, closing: bool) -> bool:
+        """미확정 진입을 체결내역으로 정리한다. False 면 매도할 보유가 없다(정리·보류).
+
+        - 조회 실패(None): 종전처럼 주문 수량을 보유로 본다 — 실제 보유의 손절을 멈추지 않는다.
+        - 전량 체결: 확정. 전일 주문(DAY 만료): 체결분만 확정, 0주면 정리.
+        - 당일 미완: `closing`(손절/청산 시점)이면 잔량을 취소하고 체결분만 남긴다.
+          취소가 거부되면 그 사이 체결됐을 수 있어 보유를 유지하고 다음 틱에 다시 본다.
+        """
+        try:
+            filled = await self._orders.get_entry_filled_qty(
+                code=code, order_no=held["order_no"], exchange=held["exchange"],
+                order_date=held.get("entry_date") or "",
+            )
+        except Exception as e:
+            self._logger.warning({"event": f"{self.EVENT_PREFIX}_fill_lookup_error",
+                                  "strategy": self.STRATEGY_NAME, "code": code, "error": str(e)})
+            filled = None
+        if filled is None:
+            return True
+        filled = int(filled)
+        order_qty = int(held.get("order_qty") or held["qty"])
+        if filled >= order_qty:
+            self._confirm_fill(code, held, order_qty)
+            return True
+        expired = bool(held.get("entry_date")) and held.get("entry_date") != self._session_date
+        if not expired and not closing:
+            return True
+        if not expired:
+            resp = await self._orders.cancel_entry(
+                code=code, order_no=held["order_no"], exchange=held["exchange"],
+                qty=order_qty - filled, limit_price=held.get("order_limit") or "",
+            )
+            if getattr(resp, "rt_cd", None) != ErrorCode.SUCCESS.value:
+                self._logger.warning({
+                    "event": f"{self.EVENT_PREFIX}_entry_cancel_rejected",
+                    "strategy": self.STRATEGY_NAME, "code": code, "filled": filled,
+                    "order_qty": order_qty, "msg": getattr(resp, "msg1", ""),
+                })
+                return False
+        if filled > 0:
+            self._confirm_fill(code, held, filled)
+            return True
+        self._positions.pop(code, None)
+        self._persist_state()
+        self._logger.warning({
+            "event": f"{self.EVENT_PREFIX}_entry_unfilled", "strategy": self.STRATEGY_NAME,
+            "code": code, "order_no": held["order_no"], "order_qty": order_qty,
+            "detail": "만료된 미체결 진입" if expired else "미체결 진입 주문 취소",
+        })
+        return False
+
+    def _confirm_fill(self, code: str, held: Dict[str, Any], qty: int) -> None:
+        held["qty"] = qty
+        held["pending_fill"] = False
+        self._persist_state()
+        self._logger.info({"event": f"{self.EVENT_PREFIX}_entry_filled",
+                           "strategy": self.STRATEGY_NAME, "code": code, "qty": qty,
+                           "order_qty": held.get("order_qty")})
 
     async def _place_exit_with_retry(
         self, code: str, held: Dict[str, Any], price: float, reason: str,

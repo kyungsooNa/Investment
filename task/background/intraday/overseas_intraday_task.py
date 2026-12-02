@@ -172,6 +172,8 @@ class OverseasIntradayTask(SchedulableTask):
                 self._logger.info({"event": "overseas_intraday_eod_exit",
                                    "trade_date": today, "exits": exits})
                 self._flush_journal(today)
+            else:
+                await self._retry_eod_exits(today)
             active_strategies = [svc for svc in self._strategies if not svc.EOD_EXIT]
             if not active_strategies:
                 self._set_phase(
@@ -219,6 +221,26 @@ class OverseasIntradayTask(SchedulableTask):
         # 폴링 패스마다 파일로 내린다 — EOD 까지 메모리에 들고 있으면 세션 중 재시작
         # 한 번에 그날 기록이 통째로 사라진다(2026-08-05 실측 유실).
         self._flush_journal(today)
+
+    async def _retry_eod_exits(self, today: str) -> None:
+        """EOD 청산이 거부돼 남은 당일매매 보유를 이후 EOD 패스마다 다시 청산한다.
+
+        EOD 구간에선 당일매매 전략을 폴링하지 않으므로, 여기서 다시 시도하지 않으면
+        첫 청산 실패가 그대로 오버나이트가 된다. 보유가 없는 전략은 건너뛴다.
+        """
+        exits = 0
+        for svc in self._strategies:
+            if not svc.EOD_EXIT:
+                continue
+            positions = (svc.get_state() or {}).get("positions")
+            if not isinstance(positions, dict) or not positions:
+                continue
+            actions = await self._safe(svc, svc.close_all(reason="eod"), "eod_exit_retry")
+            exits += len(actions or [])
+        if exits:
+            self._logger.info({"event": "overseas_intraday_eod_exit_retry",
+                               "trade_date": today, "exits": exits})
+            self._flush_journal(today)
 
     async def _safe(self, svc, coro, stage: str):
         """전략 하나가 죽어도 같은 폴링 패스의 나머지는 계속 돌린다."""

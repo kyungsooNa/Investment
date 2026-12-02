@@ -33,12 +33,14 @@ canary/kill-switch/reconcile 다.
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, InvalidOperation
 from typing import Any, Callable, Dict, Optional
 
 from common.overseas_types import OverseasExchange, OverseasOrderReport
 from common.types import ErrorCode, ResCommonResponse
 from services.notification_service import NotificationCategory, NotificationLevel
+from services.overseas_fill_reconcile_service import OverseasFillReconcileService
 
 
 class OverseasOrderExecutionService:
@@ -136,6 +138,53 @@ class OverseasOrderExecutionService:
         return await self._place(
             code=code, qty=qty, limit_price=limit_price, side="sell",
             exchange=exchange, signal=signal, exit_reason=reason,
+        )
+
+    def _broker_route_active(self) -> bool:
+        return self._broker is not None and (self._live_enabled or self._paper_account_active())
+
+    async def get_entry_filled_qty(
+        self, *, code: str, order_no: str, exchange: Optional[OverseasExchange], order_date: str,
+    ) -> Optional[int]:
+        """주문번호의 누적 체결수량. 조회 실패·주문 미표시·브로커 경로 없음은 None(모름).
+
+        모름을 0(미체결)으로 단정하면 실제 보유를 잊는다. 조회 기준일(현지/한국)이 불확실해
+        주문일 앞뒤 하루를 함께 본다(`probe_overseas_paper_order` 와 같은 창).
+        """
+        if not order_no or not self._broker_route_active():
+            return None
+        try:
+            day = datetime.strptime(str(order_date), "%Y%m%d")
+        except ValueError:
+            return None
+        try:
+            resp = await self._broker.inquire_overseas_ccnl(
+                symbol=str(code).upper(), exchange=exchange or self._default_exchange,
+                start_date=(day - timedelta(days=1)).strftime("%Y%m%d"),
+                end_date=(day + timedelta(days=1)).strftime("%Y%m%d"),
+            )
+        except Exception as e:
+            self._logger.warning({"event": "overseas_entry_fill_lookup_error",
+                                  "code": code, "order_no": order_no, "error": str(e)})
+            return None
+        if getattr(resp, "rt_cd", None) != ErrorCode.SUCCESS.value:
+            return None
+        return OverseasFillReconcileService._filled_qty_by_order(
+            getattr(resp, "data", None)).get(str(order_no))
+
+    async def cancel_entry(
+        self, *, code: str, order_no: str, exchange: Optional[OverseasExchange],
+        qty: int, limit_price: str,
+    ) -> ResCommonResponse:
+        """미체결 진입 주문 잔량 취소. 브로커 경로가 아니면 broker 에 닿지 않는다."""
+        if not order_no or not self._broker_route_active():
+            return ResCommonResponse(
+                rt_cd=ErrorCode.INVALID_INPUT.value,
+                msg1="취소할 브로커 주문이 없습니다.", data=None,
+            )
+        return await self._broker.cancel_overseas_order(
+            symbol=str(code).upper(), exchange=exchange or self._default_exchange,
+            original_order_no=str(order_no), qty=int(qty), limit_price=str(limit_price),
         )
 
     async def _place(
