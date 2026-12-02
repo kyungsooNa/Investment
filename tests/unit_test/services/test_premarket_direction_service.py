@@ -545,9 +545,9 @@ async def test_close_notification_shows_reference_body_accuracy_when_no_body_sig
     alert = notifier.emit.await_args.kwargs
     assert "양음봉 신호 0/0 · 참고 예측 1/3" in alert["title"]
     assert "양음봉 신호 0/0 · 참고 예측 1/3" in alert["message"]
-    assert "참고·실패 | 양음봉: 📈 양봉 53% → 실제 📉 음봉(-0.64%)" in alert["message"]
-    assert "참고·실패 | 양음봉: 📈 양봉 58% → 실제 📉 음봉(-1.13%)" in alert["message"]
-    assert "참고·적중 | 양음봉: 📉 음봉 59% → 실제 📉 음봉(-1.53%)" in alert["message"]
+    assert "🔴 참고·실패 | 양음봉: 📈 양봉 53% → 실제 📉 음봉(-0.64%)" in alert["message"]
+    assert "🔴 참고·실패 | 양음봉: 📈 양봉 58% → 실제 📉 음봉(-1.13%)" in alert["message"]
+    assert "🟢 참고·적중 | 양음봉: 📉 음봉 59% → 실제 📉 음봉(-1.53%)" in alert["message"]
     assert alert["metadata"]["hits"]["000660"]["body"] is None
 
 
@@ -604,7 +604,7 @@ async def test_report_close_fills_today_actual_and_notifies_hit_and_totals(tmp_p
     assert kwargs["title"].startswith("🎯 장마감 양음봉·종가 예측 결과")
     message = kwargs["message"]
     assert "🎯 오늘 방향 신호 2/3 적중\n전일 대비 1/2 · 양음봉 신호 1/1 · 참고 예측 1/1" in message
-    assert "• 코스피  🎯 1/1\n  참고·적중 | 양음봉: 📈 양봉 80% → 실제 📈 양봉(+1.03%)\n  ✅ 적중 | 전일 대비: 📉 하락 마감 77% → 실제 📉 하락(-2.00%)" in message
+    assert "• 코스피  🎯 1/1\n  🟢 참고·적중 | 양음봉: 📈 양봉 80% → 실제 📈 양봉(+1.03%)\n  ✅ 적중 | 전일 대비: 📉 하락 마감 77% → 실제 📉 하락(-2.00%)" in message
     assert "• SK하이닉스  🎯 1/2\n  ✅ 적중 | 양음봉: 📈 양봉 80% → 실제 📈 양봉(+1.03%)\n  ❌ 실패 | 전일 대비: 📈 상승 마감 70% → 실제 📉 하락(-2.00%)" in message
     assert "새 기준 누적 신호 적중\n• 코스피: 양음봉 0/0일 · 전일 대비 2/2일" in message
     assert "※ 양음봉 등락률은 당일 시가, 전일 대비 등락률은 전 거래일 종가 기준" in message

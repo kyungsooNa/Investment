@@ -133,7 +133,7 @@ function renderNotifications() {
                     <span class="notif-time">${time}</span>
                 </div>
                 <div class="notif-title">${levelIcon} ${escapeHtml(n.title)}</div>
-                <div class="notif-message">${escapeHtml(n.message)}</div>
+                <div class="notif-message">${formatNotifMessage(n)}</div>
             </div>
         `;
     }).join('');
@@ -155,7 +155,7 @@ function _appendSingleNotification(n) {
                 <span class="notif-time">${time}</span>
             </div>
             <div class="notif-title">${levelIcon} ${escapeHtml(n.title)}</div>
-            <div class="notif-message">${escapeHtml(n.message)}</div>
+            <div class="notif-message">${formatNotifMessage(n)}</div>
         </div>
     `;
 
@@ -175,6 +175,23 @@ function updateNotificationBadge() {
     } else {
         badge.style.display = 'none';
     }
+}
+
+function formatNotifMessage(notification) {
+    const message = String(notification.message ?? '');
+    if (notification.metadata?.event !== 'premarket_direction_result') {
+        return escapeHtml(message);
+    }
+    return message.split('\n').map(line => {
+        const safeLine = escapeHtml(line);
+        if (/^\s*(?:✅ 적중|(?:🟢 )?참고·적중)/u.test(line)) {
+            return `<span class="notif-result-hit">${safeLine}</span>`;
+        }
+        if (/^\s*(?:❌ 실패|(?:🔴 )?참고·실패)/u.test(line)) {
+            return `<span class="notif-result-miss">${safeLine}</span>`;
+        }
+        return safeLine;
+    }).join('\n');
 }
 
 function clearNotifications() {
