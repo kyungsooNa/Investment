@@ -183,7 +183,7 @@ async def test_entry_filled_qty_sums_rows_of_the_order():
     ]))
     svc, _ = _svc(broker)
 
-    filled = await svc.get_entry_filled_qty(
+    filled = await svc.get_order_filled_qty(
         code="AAPL", order_no="0001234", exchange=OverseasExchange.NASD, order_date="20260512",
     )
 
@@ -202,7 +202,7 @@ async def test_entry_filled_qty_is_zero_for_listed_unfilled_order():
     ]))
     svc, _ = _svc(broker)
 
-    assert await svc.get_entry_filled_qty(
+    assert await svc.get_order_filled_qty(
         code="AAPL", order_no="0001234", exchange=OverseasExchange.NASD, order_date="20260512",
     ) == 0
 
@@ -218,7 +218,7 @@ async def test_entry_filled_qty_is_unknown_on_failure_or_missing_order(resp):
     broker.inquire_overseas_ccnl = AsyncMock(return_value=resp)
     svc, _ = _svc(broker)
 
-    assert await svc.get_entry_filled_qty(
+    assert await svc.get_order_filled_qty(
         code="AAPL", order_no="0001234", exchange=OverseasExchange.NASD, order_date="20260512",
     ) is None
 
@@ -229,7 +229,7 @@ async def test_entry_filled_qty_is_unknown_without_broker_route():
     broker.inquire_overseas_ccnl = AsyncMock()
     svc, _ = _svc(broker, paper=False)
 
-    assert await svc.get_entry_filled_qty(
+    assert await svc.get_order_filled_qty(
         code="AAPL", order_no="0001234", exchange=OverseasExchange.NASD, order_date="20260512",
     ) is None
     broker.inquire_overseas_ccnl.assert_not_called()
@@ -242,7 +242,7 @@ async def test_cancel_entry_sends_cancel_for_remaining_qty():
         return_value=ResCommonResponse(rt_cd=ErrorCode.SUCCESS.value, msg1="ok", data=None))
     svc, _ = _svc(broker)
 
-    resp = await svc.cancel_entry(
+    resp = await svc.cancel_order(
         code="AAPL", order_no="0001234", exchange=OverseasExchange.NASD,
         qty=2, limit_price="150.00",
     )
@@ -260,7 +260,7 @@ async def test_cancel_entry_never_reaches_broker_outside_paper_mode():
     broker.cancel_overseas_order = AsyncMock()
     svc, _ = _svc(broker, paper=False)
 
-    resp = await svc.cancel_entry(
+    resp = await svc.cancel_order(
         code="AAPL", order_no="0001234", exchange=OverseasExchange.NASD,
         qty=2, limit_price="150.00",
     )

@@ -3683,7 +3683,9 @@ class TestStrategyScheduler(unittest.IsolatedAsyncioTestCase):
             reason="전략 종료 강제 청산 (시장가)", strategy_name="래리윌리엄스VBO",
         )
         await scheduler._execute_signal(signal)
-        await asyncio.sleep(0)
+        # 재시도는 백그라운드 태스크다 — sleep(0) 한 번으로는 완료가 보장되지 않는다
+        # (Python 3.13 에서 AsyncMock await 경로가 길어져 실제로 미완료). 태스크를 직접 기다린다.
+        await asyncio.gather(*scheduler._force_exit_retry_tasks.values())
 
         self.assertEqual(oes.handle_place_sell_order.await_count, 2)
         retry_call = oes.handle_place_sell_order.await_args_list[1]

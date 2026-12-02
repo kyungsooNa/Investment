@@ -262,6 +262,9 @@ class OverseasIntradayStrategyBase:
             "entry_date": str(held.get("entry_date") or ""),
             "peak_price": self._f(held.get("peak_price")) or entry,
         }
+        pending_exit = held.get("pending_exit")
+        if isinstance(pending_exit, dict) and pending_exit.get("order_no"):
+            restored["pending_exit"] = dict(pending_exit)
         if held.get("order_no"):
             restored.update(self._order_fields(
                 str(held["order_no"]), int(self._f(held.get("order_qty"))) or qty,
@@ -293,6 +296,8 @@ class OverseasIntradayStrategyBase:
                     **({k: held.get(k) for k in ("order_no", "order_qty", "order_limit",
                                                  "pending_fill")}
                        if held.get("order_no") else {}),
+                    **({"pending_exit": held["pending_exit"]}
+                       if held.get("pending_exit") else {}),
                 }
                 for code, held in self._positions.items()
             },
@@ -418,6 +423,9 @@ class OverseasIntradayStrategyBase:
             if held.get("pending_fill") and not await self._settle_pending_fill(
                     code, held, closing=False):
                 return None
+            if held.get("pending_exit"):
+                # 이미 청산을 결정했다 — 체결 확인 후 미완이면 새 폴링가로 다시 낸다.
+                return await self._exit(code, px, reason=held["pending_exit"]["reason"])
             if px <= held["stop_price"]:
                 return await self._exit(code, px, reason="stop")
             now = self._clock.get_current_kst_time() if self._clock is not None else None
@@ -512,6 +520,8 @@ class OverseasIntradayStrategyBase:
         if held.get("pending_fill") and not await self._settle_pending_fill(
                 code, held, closing=True):
             return None
+        if held.get("pending_exit") and await self._settle_pending_exit(code, held) != "open":
+            return None
         entry = held["entry_price"]
         signal = {
             "strategy": self.STRATEGY_NAME,
@@ -523,8 +533,8 @@ class OverseasIntradayStrategyBase:
             "exit_reason": reason,
             "realized_pct": (price / entry - 1) * 100.0 if entry > 0 else 0.0,
         }
-        filled_price = await self._place_exit_with_retry(code, held, price, reason, signal)
-        if filled_price is None:
+        placed = await self._place_exit_with_retry(code, held, price, reason, signal)
+        if placed is None:
             # 포지션을 지우지 않는다 — 실계좌엔 그대로 남아 있으므로 다음 틱/EOD 에
             # 다시 시도돼야 한다. 조용히 잊으면 손절 없는 오버나이트가 된다.
             self._logger.error({
@@ -533,12 +543,76 @@ class OverseasIntradayStrategyBase:
                 "detail": "청산 주문이 모두 거부됐다 — 실계좌 포지션 확인 필요",
             })
             return None
+        filled_price, resp = placed
         signal["exit_price"] = filled_price
         entry = held["entry_price"]
         signal["realized_pct"] = (filled_price / entry - 1) * 100.0 if entry > 0 else 0.0
-        self._positions.pop(code, None)
+        # 브로커 주문번호가 있으면 접수일 뿐이다 — 체결 확인 전까지 보유를 지우지 않는다.
+        report = getattr(resp, "data", None)
+        order_no = str(getattr(report, "broker_order_no", "") or "")
+        if order_no:
+            held["pending_exit"] = {
+                "order_no": order_no, "qty": held["qty"], "reason": reason,
+                "limit": str(getattr(report, "limit_price", "") or filled_price),
+                "date": self._session_date or "",
+            }
+        else:
+            self._positions.pop(code, None)
         self._persist_state()
         return signal
+
+    async def _lookup_filled(self, code: str, order_no: str, exchange, order_date: str) -> Optional[int]:
+        """주문번호의 누적 체결수량. 조회 실패는 None(모름)."""
+        try:
+            filled = await self._orders.get_order_filled_qty(
+                code=code, order_no=order_no, exchange=exchange, order_date=order_date,
+            )
+        except Exception as e:
+            self._logger.warning({"event": f"{self.EVENT_PREFIX}_fill_lookup_error",
+                                  "strategy": self.STRATEGY_NAME, "code": code, "error": str(e)})
+            return None
+        return None if filled is None else int(filled)
+
+    async def _settle_pending_exit(self, code: str, held: Dict[str, Any]) -> str:
+        """접수된 청산 주문을 체결내역으로 정리한다.
+
+        반환: "closed"(전량 체결·조회 실패 → 보유 제거), "waiting"(잔량 취소 거부 → 다음 틱
+        재확인), "open"(미체결 잔량이 보유로 남음 → 호출자가 새 가격으로 다시 청산).
+        조회 실패는 종전처럼 청산 완료로 본다 — 미체결로 단정하면 이미 판 주식을 또 판다.
+        전일 주문(DAY 만료)은 취소 없이 남은 수량을 되살린다.
+        """
+        pending = held["pending_exit"]
+        sell_qty = int(pending.get("qty") or held["qty"])
+        filled = await self._lookup_filled(
+            code, pending["order_no"], held["exchange"], pending.get("date") or "")
+        if filled is None or filled >= sell_qty:
+            self._positions.pop(code, None)
+            self._persist_state()
+            self._logger.info({"event": f"{self.EVENT_PREFIX}_exit_filled",
+                               "strategy": self.STRATEGY_NAME, "code": code,
+                               "order_no": pending["order_no"], "confirmed": filled is not None})
+            return "closed"
+        if pending.get("date") == self._session_date:
+            resp = await self._orders.cancel_order(
+                code=code, order_no=pending["order_no"], exchange=held["exchange"],
+                qty=sell_qty - filled, limit_price=pending.get("limit") or "",
+            )
+            if getattr(resp, "rt_cd", None) != ErrorCode.SUCCESS.value:
+                self._logger.warning({
+                    "event": f"{self.EVENT_PREFIX}_exit_cancel_rejected",
+                    "strategy": self.STRATEGY_NAME, "code": code, "filled": filled,
+                    "sell_qty": sell_qty, "msg": getattr(resp, "msg1", ""),
+                })
+                return "waiting"
+        held["qty"] = held["qty"] - filled
+        held.pop("pending_exit", None)
+        self._persist_state()
+        self._logger.warning({
+            "event": f"{self.EVENT_PREFIX}_exit_unfilled", "strategy": self.STRATEGY_NAME,
+            "code": code, "order_no": pending["order_no"], "filled": filled,
+            "remaining": held["qty"],
+        })
+        return "open"
 
     async def _settle_pending_fill(self, code: str, held: Dict[str, Any], *, closing: bool) -> bool:
         """미확정 진입을 체결내역으로 정리한다. False 면 매도할 보유가 없다(정리·보류).
@@ -548,18 +622,10 @@ class OverseasIntradayStrategyBase:
         - 당일 미완: `closing`(손절/청산 시점)이면 잔량을 취소하고 체결분만 남긴다.
           취소가 거부되면 그 사이 체결됐을 수 있어 보유를 유지하고 다음 틱에 다시 본다.
         """
-        try:
-            filled = await self._orders.get_entry_filled_qty(
-                code=code, order_no=held["order_no"], exchange=held["exchange"],
-                order_date=held.get("entry_date") or "",
-            )
-        except Exception as e:
-            self._logger.warning({"event": f"{self.EVENT_PREFIX}_fill_lookup_error",
-                                  "strategy": self.STRATEGY_NAME, "code": code, "error": str(e)})
-            filled = None
+        filled = await self._lookup_filled(
+            code, held["order_no"], held["exchange"], held.get("entry_date") or "")
         if filled is None:
             return True
-        filled = int(filled)
         order_qty = int(held.get("order_qty") or held["qty"])
         if filled >= order_qty:
             self._confirm_fill(code, held, order_qty)
@@ -568,7 +634,7 @@ class OverseasIntradayStrategyBase:
         if not expired and not closing:
             return True
         if not expired:
-            resp = await self._orders.cancel_entry(
+            resp = await self._orders.cancel_order(
                 code=code, order_no=held["order_no"], exchange=held["exchange"],
                 qty=order_qty - filled, limit_price=held.get("order_limit") or "",
             )
@@ -602,8 +668,8 @@ class OverseasIntradayStrategyBase:
     async def _place_exit_with_retry(
         self, code: str, held: Dict[str, Any], price: float, reason: str,
         signal: Dict[str, Any],
-    ) -> Optional[float]:
-        """청산 지정가를 단계적으로 낮춰 재시도한다. 성사된 지정가를 반환(실패 None).
+    ) -> Optional[Tuple[float, Any]]:
+        """청산 지정가를 단계적으로 낮춰 재시도한다. (성사된 지정가, 응답) 반환(실패 None).
 
         해외는 지정가 주문만 지원해 국내처럼 시장가 폴백이 없다. 마지막 폴링가는
         60초 전 가격일 수 있어 급락 구간에서는 체결되지 않으므로, 거부되면
@@ -618,7 +684,7 @@ class OverseasIntradayStrategyBase:
                 exchange=held["exchange"], signal=signal,
             )
             if getattr(resp, "rt_cd", None) == ErrorCode.SUCCESS.value:
-                return limit_price
+                return limit_price, resp
             self._logger.warning({
                 "event": f"{self.EVENT_PREFIX}_exit_rejected",
                 "strategy": self.STRATEGY_NAME, "code": code, "reason": reason,
@@ -626,6 +692,13 @@ class OverseasIntradayStrategyBase:
                 "msg": getattr(resp, "msg1", ""),
             })
         return None
+
+    def mark_price(self, code: str, price: float) -> None:
+        """보유 종목의 최근가만 갱신한다(진입·청산 판정 없음). EOD 재시도 직전 시세 반영용."""
+        held = self._positions.get(code)
+        px = self._f(price)
+        if held is not None and px > 0:
+            held["last_price"] = px
 
     async def close_all(self, *, reason: str = "eod") -> List[Dict[str, Any]]:
         """보유 전량을 마지막 폴링가로 청산한다(마감 전 EOD 청산용).

@@ -340,8 +340,9 @@ async def test_get_ohlcv_caching(trading_service_fixture, mock_deps):
     # 로컬 DB 저장소 호출 확인
     stock_repo.upsert_ohlcv.assert_called()
     
-    broker.inquire_daily_itemchartprice.call_count = 0 # 카운트 리셋
-    broker.get_current_price.call_count = 0
+    # call_count 대입은 Python 3.13 AsyncMock 에서 리셋되지 않는다 — reset_mock 으로 초기화
+    broker.inquire_daily_itemchartprice.reset_mock()
+    broker.get_current_price.reset_mock()
     
     # 2. 두 번째 호출: 로컬 데이터가 충분함 (600건 이상, 최신일 = yesterday)
     # 과거 데이터 백필 API 호출은 스킵하고, 당일 데이터 API만 호출
