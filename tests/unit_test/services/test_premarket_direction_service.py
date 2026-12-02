@@ -521,6 +521,36 @@ async def test_refresh_without_history_path_does_not_persist(tmp_path, monkeypat
 
 # ── 장 마감 후 결과 보고 ───────────────────────────────────────────────
 
+@pytest.mark.asyncio
+async def test_close_notification_shows_reference_body_accuracy_when_no_body_signal():
+    notifier = MagicMock(emit=AsyncMock())
+    svc = _service(FakeFetcher(today_open=None), notifier=notifier)
+    targets = []
+    for code, name, body_probability, body_change in (
+        ("KOSPI", "코스피", 0.53, -0.0064),
+        ("KOSDAQ", "코스닥", 0.58, -0.0113),
+        ("000660", "SK하이닉스", 0.41, -0.0153),
+    ):
+        targets.append({
+            "code": code, "name": name, "probability": 0.8,
+            "actual_change": 0.01, "direction_hit": True, "direction_signal": True,
+            "body_probability": body_probability, "actual_body_change": body_change,
+            "body_hit": code == "000660", "body_signal": False,
+            "score": {"hits": 1, "total": 1},
+            "body_total": {"hits": 0, "n": 0}, "total": {"hits": 1, "n": 1},
+        })
+
+    await svc._notify_result({"date": "2026-12-02", "targets": targets})
+
+    alert = notifier.emit.await_args.kwargs
+    assert "양음봉 신호 0/0 · 참고 예측 1/3" in alert["title"]
+    assert "양음봉 신호 0/0 · 참고 예측 1/3" in alert["message"]
+    assert "참고·실패 | 양음봉: 📈 양봉 53% → 실제 📉 음봉(-0.64%)" in alert["message"]
+    assert "참고·실패 | 양음봉: 📈 양봉 58% → 실제 📉 음봉(-1.13%)" in alert["message"]
+    assert "참고·적중 | 양음봉: 📉 음봉 59% → 실제 📉 음봉(-1.53%)" in alert["message"]
+    assert alert["metadata"]["hits"]["000660"]["body"] is None
+
+
 def test_summarize_track_without_window_counts_all_history():
     history = {f"2026-10-{d:02d}": {"KOSPI": {"probability": 0.7, "actual_change": 0.01 if d % 3 else -0.01}}
                for d in range(1, 31)}
@@ -573,8 +603,8 @@ async def test_report_close_fills_today_actual_and_notifies_hit_and_totals(tmp_p
     assert kwargs["metadata"]["event"] == "premarket_direction_result"
     assert kwargs["title"].startswith("🎯 장마감 양음봉·종가 예측 결과")
     message = kwargs["message"]
-    assert "🎯 오늘 방향 신호 2/3 적중\n전일 대비 1/2 · 양음봉 1/1" in message
-    assert "• 코스피  🎯 1/1\n  참고 | 양음봉: 📈 양봉 80% → 실제 📈 양봉(+1.03%)\n  ✅ 적중 | 전일 대비: 📉 하락 마감 77% → 실제 📉 하락(-2.00%)" in message
+    assert "🎯 오늘 방향 신호 2/3 적중\n전일 대비 1/2 · 양음봉 신호 1/1 · 참고 예측 1/1" in message
+    assert "• 코스피  🎯 1/1\n  참고·적중 | 양음봉: 📈 양봉 80% → 실제 📈 양봉(+1.03%)\n  ✅ 적중 | 전일 대비: 📉 하락 마감 77% → 실제 📉 하락(-2.00%)" in message
     assert "• SK하이닉스  🎯 1/2\n  ✅ 적중 | 양음봉: 📈 양봉 80% → 실제 📈 양봉(+1.03%)\n  ❌ 실패 | 전일 대비: 📈 상승 마감 70% → 실제 📉 하락(-2.00%)" in message
     assert "새 기준 누적 신호 적중\n• 코스피: 양음봉 0/0일 · 전일 대비 2/2일" in message
     assert "※ 양음봉 등락률은 당일 시가, 전일 대비 등락률은 전 거래일 종가 기준" in message

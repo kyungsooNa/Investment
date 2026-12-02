@@ -628,12 +628,18 @@ class PremarketDirectionService:
         direction_hits = sum(t["direction_hit"] for t in direction_targets)
         body_targets = [t for t in result["targets"] if t.get("body_signal")]
         body_hits = sum(t["body_hit"] for t in body_targets)
+        reference_bodies = [t for t in result["targets"]
+                            if "body_probability" in t and not t.get("body_signal")]
+        reference_hits = sum(t["body_hit"] for t in reference_bodies)
         hits = direction_hits + body_hits
         total = len(direction_targets) + len(body_targets)
+        body_summary = f"양음봉 신호 {body_hits}/{len(body_targets)}"
+        if reference_bodies:
+            body_summary += f" · 참고 예측 {reference_hits}/{len(reference_bodies)}"
         lines = [
             f"🎯 오늘 방향 신호 {hits}/{total} 적중\n"
             f"전일 대비 {direction_hits}/{len(direction_targets)} · "
-            f"양음봉 {body_hits}/{len(body_targets)}"
+            f"{body_summary}"
         ]
         for t in result["targets"]:
             probability = t["probability"]
@@ -648,7 +654,8 @@ class PremarketDirectionService:
                                  else f"📉 음봉 {(1 - body_probability) * 100:.0f}%")
                 actual_body = ("📈 양봉" if t["actual_body_change"] > 0 else
                                "📉 음봉" if t["actual_body_change"] < 0 else "➖ 도지")
-                body_mark = ("✅ 적중" if t["body_hit"] else "❌ 실패") if t["body_signal"] else "참고"
+                body_mark = (("✅ 적중" if t["body_hit"] else "❌ 실패") if t["body_signal"]
+                             else ("참고·적중" if t["body_hit"] else "참고·실패"))
                 lines.append(
                     f"• {t['name']}  🎯 {t['score']['hits']}/{t['score']['total']}\n"
                     f"  {body_mark} | 양음봉: {body_forecast} → 실제 "
@@ -677,7 +684,7 @@ class PremarketDirectionService:
             level=NotificationLevel.INFO,
             title=(f"🎯 장마감 양음봉·종가 예측 결과 ({result['date']}) — "
                    f"방향 신호 {hits}/{total} 적중 · 전일 대비 {direction_hits}/{len(direction_targets)} · "
-                   f"양음봉 {body_hits}/{len(body_targets)}"),
+                   f"{body_summary}"),
             message="\n".join(lines),
             metadata={
                 "force_external": True,
