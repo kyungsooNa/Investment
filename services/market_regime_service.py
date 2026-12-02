@@ -8,6 +8,7 @@ KOSPI / KOSDAQ 실제 지수의 단기 MA 추세를 4-state로 분류하고
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
@@ -53,6 +54,7 @@ class RegimeSnapshot:
     current_close: Optional[float] = None  # 판정 기준일 지수 종가
     recovery_earliest_days: Optional[int] = None  # 기존 급락 MA가 판정창에서 빠지는 최소 거래일
     next_close_floor: Optional[float] = None      # 다음 MA(20)의 hard decline 방지 종가 하한
+    next_bull_close: Optional[float] = None        # 다음 확정 종가 한 번으로 bull 전환 가능한 최소값
 
 
 class MarketRegimeService:
@@ -88,6 +90,46 @@ class MarketRegimeService:
         )
         recent_price_rise = closes[-1] > closes[-2] or closes[-2] > closes[-3]
         return (ma_is_not_falling or close_is_strongly_above_ma) and close_is_above_ma and recent_price_rise
+
+    def _would_be_rising_next_close(self, closes: List[float], next_close: float) -> bool:
+        projected = [*closes, next_close]
+        period = self._cfg.ma_period
+        days = self._cfg.rising_days
+        ma_values = [
+            sum(projected[-period - days + i:-days + i or None]) / period
+            for i in range(days + 1)
+        ]
+        changes = [
+            (curr - prev) / prev * 100 if prev else 0.0
+            for prev, curr in zip(ma_values, ma_values[1:])
+        ]
+        if min(changes) < self._cfg.hard_decline_pct:
+            return False
+        first_ma, last_ma = ma_values[0], ma_values[-1]
+        net_change = (last_ma - first_ma) / first_ma * 100 if first_ma else 0.0
+        return net_change >= self._cfg.min_net_change_pct or self._is_recovery_ready(projected, ma_values)
+
+    def _next_bull_close(self, closes: List[float]) -> Optional[float]:
+        """기존 일봉은 고정하고 다음 확정 종가만 바꿔 bull 전환 하한을 추정한다."""
+        if not closes or closes[-1] <= 0:
+            return None
+        low, high = 0.0, closes[-1]
+        for _ in range(20):
+            if self._would_be_rising_next_close(closes, high):
+                break
+            high *= 2
+        else:
+            return None  # 과거 급락이 판정창에 남으면 하루 종가만으로는 전환 불가
+        for _ in range(40):
+            mid = (low + high) / 2
+            if self._would_be_rising_next_close(closes, mid):
+                high = mid
+            else:
+                low = mid
+        threshold = math.ceil(round(high, 8) * 100) / 100
+        if not self._would_be_rising_next_close(closes, threshold):
+            threshold += 0.01
+        return round(threshold, 2)
 
     async def classify(self, market: str, logger: Optional[logging.Logger] = None) -> RegimeSnapshot:
         """오늘 기준 캐시된 분류를 반환. 캐시가 비어 있으면 SQS로 재계산."""
@@ -266,6 +308,7 @@ class MarketRegimeService:
             current_close=round(closes[-1], 2),
             recovery_earliest_days=recovery_earliest_days,
             next_close_floor=round(next_close_floor, 2) if next_close_floor is not None else None,
+            next_bull_close=self._next_bull_close(closes) if not is_rising else None,
         )
         logger.debug({
             "event": "market_regime_check",

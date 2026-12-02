@@ -127,6 +127,17 @@ class USMarketRegimeService(MarketRegimeService):
             msg += f"• 현재 종가: {snap.current_close:,.2f}\n"
         if not snap.is_rising and snap.fail_detail:
             msg += f"• 사유: {snap.fail_detail}\n"
+        if not snap.is_rising:
+            msg += "• 미국장 장중 전략 신규 매수 차단 (시장 국면 게이트 적용 전략)\n"
+            if snap.next_bull_close is not None and snap.current_close:
+                rise_pct = (snap.next_bull_close / snap.current_close - 1) * 100
+                msg += (
+                    f"• 다음 확정 종가 전환 추정: QQQ {snap.next_bull_close:,.2f} 이상 "
+                    f"(직전 종가 대비 {rise_pct:+.2f}%). "
+                    "국면 게이트만의 예상치이며 개별 전략 조건은 별도입니다.\n"
+                )
+            elif snap.current_close is not None:
+                msg += "• 다음 거래일 종가만으로는 전환 불가 — 과거 급락 구간 해소 대기.\n"
         msg += f"• 최근 MA({self._cfg.ma_period}) 추이: {ma_str}"
         if not snap.is_rising and snap.recovery_earliest_days is not None:
             msg += f"\n• 최초 전환 가능: 최소 {snap.recovery_earliest_days}거래일 후 (이후 종가 조건 충족 시)"
