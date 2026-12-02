@@ -658,3 +658,47 @@ async def test_progress_off_hours_detail_includes_current_et_time():
     detail = s.task.get_progress()["phase_detail"]
     assert "07:05" in detail
     assert "ET" in detail
+
+
+# ── EOD 청산 실패 재시도 ─────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_failed_eod_exit_is_retried_on_next_eod_pass():
+    """EOD 청산이 거부되면 당일매매 전략 보유가 그대로 오버나이트로 넘어간다."""
+    day_trade = _strategy("VBO", ["AAA"])
+    day_trade.EOD_EXIT = True
+    day_trade.get_state = MagicMock(return_value={"positions": {"AAA": {"qty": 1}}})
+    t = _multi_task([day_trade], now=_ny(15, 51))
+
+    await t.task._tick()
+    await t.task._tick()
+
+    assert day_trade.close_all.await_count == 2
+    assert all(c.kwargs["reason"] == "eod" for c in day_trade.close_all.await_args_list)
+    day_trade.on_price.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_eod_exit_is_not_repeated_once_positions_are_closed():
+    day_trade = _strategy("VBO", ["AAA"])
+    day_trade.EOD_EXIT = True
+    day_trade.get_state = MagicMock(return_value={"positions": {}})
+    t = _multi_task([day_trade], now=_ny(15, 51))
+
+    await t.task._tick()
+    await t.task._tick()
+
+    day_trade.close_all.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_eod_retry_skips_multiday_strategy():
+    multiday = _strategy("RSI2", ["BBB"])
+    multiday.EOD_EXIT = False
+    multiday.get_state = MagicMock(return_value={"positions": {"BBB": {"qty": 1}}})
+    t = _multi_task([multiday], now=_ny(15, 51))
+
+    await t.task._tick()
+    await t.task._tick()
+
+    multiday.close_all.assert_awaited_once()

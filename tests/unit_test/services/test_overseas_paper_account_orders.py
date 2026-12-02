@@ -165,3 +165,105 @@ async def test_notification_labels_paper_account_mode():
 
     message = notifier.emit.call_args.args[3]
     assert "모드: 모의투자(모의계좌 주문)" in message
+
+
+# ── 진입 체결 확인·미체결 취소 (접수 ≠ 체결) ─────────────────────────────────
+
+def _ccnl(rows):
+    return ResCommonResponse(rt_cd=ErrorCode.SUCCESS.value, msg1="ok", data={"output": rows})
+
+
+@pytest.mark.asyncio
+async def test_entry_filled_qty_sums_rows_of_the_order():
+    broker = _broker()
+    broker.inquire_overseas_ccnl = AsyncMock(return_value=_ccnl([
+        {"odno": "0001234", "ft_ccld_qty": "1"},
+        {"odno": "0001234", "ft_ccld_qty": "1"},
+        {"odno": "0009999", "ft_ccld_qty": "5"},
+    ]))
+    svc, _ = _svc(broker)
+
+    filled = await svc.get_entry_filled_qty(
+        code="AAPL", order_no="0001234", exchange=OverseasExchange.NASD, order_date="20260512",
+    )
+
+    assert filled == 2
+    kwargs = broker.inquire_overseas_ccnl.await_args.kwargs
+    # 조회 기준일(현지/한국)이 불확실해 앞뒤 하루를 함께 본다(프로브와 같은 창).
+    assert (kwargs["start_date"], kwargs["end_date"]) == ("20260511", "20260513")
+    assert kwargs["symbol"] == "AAPL"
+
+
+@pytest.mark.asyncio
+async def test_entry_filled_qty_is_zero_for_listed_unfilled_order():
+    broker = _broker()
+    broker.inquire_overseas_ccnl = AsyncMock(return_value=_ccnl([
+        {"odno": "0001234", "ft_ccld_qty": "0"},
+    ]))
+    svc, _ = _svc(broker)
+
+    assert await svc.get_entry_filled_qty(
+        code="AAPL", order_no="0001234", exchange=OverseasExchange.NASD, order_date="20260512",
+    ) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resp", [
+    ResCommonResponse(rt_cd=ErrorCode.API_ERROR.value, msg1="fail", data=None),
+    _ccnl([{"odno": "0009999", "ft_ccld_qty": "1"}]),
+])
+async def test_entry_filled_qty_is_unknown_on_failure_or_missing_order(resp):
+    """조회 실패·주문 미표시를 '미체결'로 단정하면 실제 보유를 잊는다 — None(모름)."""
+    broker = _broker()
+    broker.inquire_overseas_ccnl = AsyncMock(return_value=resp)
+    svc, _ = _svc(broker)
+
+    assert await svc.get_entry_filled_qty(
+        code="AAPL", order_no="0001234", exchange=OverseasExchange.NASD, order_date="20260512",
+    ) is None
+
+
+@pytest.mark.asyncio
+async def test_entry_filled_qty_is_unknown_without_broker_route():
+    broker = _broker()
+    broker.inquire_overseas_ccnl = AsyncMock()
+    svc, _ = _svc(broker, paper=False)
+
+    assert await svc.get_entry_filled_qty(
+        code="AAPL", order_no="0001234", exchange=OverseasExchange.NASD, order_date="20260512",
+    ) is None
+    broker.inquire_overseas_ccnl.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_cancel_entry_sends_cancel_for_remaining_qty():
+    broker = _broker()
+    broker.cancel_overseas_order = AsyncMock(
+        return_value=ResCommonResponse(rt_cd=ErrorCode.SUCCESS.value, msg1="ok", data=None))
+    svc, _ = _svc(broker)
+
+    resp = await svc.cancel_entry(
+        code="AAPL", order_no="0001234", exchange=OverseasExchange.NASD,
+        qty=2, limit_price="150.00",
+    )
+
+    assert resp.rt_cd == ErrorCode.SUCCESS.value
+    broker.cancel_overseas_order.assert_awaited_once_with(
+        symbol="AAPL", exchange=OverseasExchange.NASD, original_order_no="0001234",
+        qty=2, limit_price="150.00",
+    )
+
+
+@pytest.mark.asyncio
+async def test_cancel_entry_never_reaches_broker_outside_paper_mode():
+    broker = _broker()
+    broker.cancel_overseas_order = AsyncMock()
+    svc, _ = _svc(broker, paper=False)
+
+    resp = await svc.cancel_entry(
+        code="AAPL", order_no="0001234", exchange=OverseasExchange.NASD,
+        qty=2, limit_price="150.00",
+    )
+
+    assert resp.rt_cd != ErrorCode.SUCCESS.value
+    broker.cancel_overseas_order.assert_not_called()

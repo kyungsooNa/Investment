@@ -134,6 +134,11 @@
     EOD 창(마감 10분 전)과 붙어 v1 은 최대 5분 보유였다. v2 는 분석기 멀티데이 재구성과 같은
     hard stop → trailing 8% → time stop 20거래일로 청산하고 `state_file` 로 날을 넘긴다.
     보유 종목은 감시목록에 없어도 `watch_codes()` 에 포함돼 폴링된다
+  - **진입 접수 ≠ 체결**(모의계좌 실주문 `intraday_paper_orders`): 브로커 주문번호가 있는 진입은
+    `pending_fill` 로 두고 체결내역(`get_entry_filled_qty`)으로 확정한다. 손절/청산 시점에 미완이면
+    잔량을 `cancel_entry` 로 취소하고 체결분만 매도, 전일(DAY 만료) 미체결은 정리. 조회 실패는
+    종전처럼 보유로 본다. **청산 주문의 체결 확인은 아직 없다**(접수 시 보유 제거)
+  - EOD 청산이 거부돼 남은 당일매매 보유는 EOD 구간의 이후 폴링 패스마다 `close_all` 재시도
 - `services/us_session_volume_service.py`
   - 당일 거래량이 장중에 확정되지 않는 문제를 국내와 같은 방식으로 해결: 누적거래량
     (`tvol`)을 세션 경과 비율로 나눠 종일 거래량 환산 + 시간대별 허들 차등
