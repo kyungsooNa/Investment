@@ -112,6 +112,36 @@ function renderSchedulerStatus(data) {
     }
     renderSchedulerSections(schedulers);
     renderMarketTasks(marketTasks);
+    renderUsEntryGate(data.us_entry_gate);
+}
+
+function renderUsEntryGate(gate) {
+    const panel = document.getElementById('scheduler-us-entry-gate');
+    if (!panel) return;
+    if (!gate) {
+        panel.textContent = '시장 국면을 조회할 수 없습니다.';
+        return;
+    }
+    const lines = [
+        `${gate.entry_allowed ? '🟢 신규 진입 허용' : '🔴 신규 진입 차단'} · QQQ 확정 종가 기준일 ${gate.data_date || '확인 불가'}`,
+        `국면 조건: QQQ ${gate.ma_period}일 이동평균의 최근 ${gate.rising_days}일 추세. 하루 하락폭 ${Number(gate.hard_decline_pct).toFixed(2)}% 미만이면 차단, 순변화 ${Number(gate.min_net_change_pct).toFixed(2)}% 이상 또는 회복 조건 충족 시 허용. 개별 종목 진입 조건은 별도입니다.`,
+        `회복 조건: 종가가 이동평균 위, 최근 2거래일 중 상승, 이동평균 비하락 또는 종가가 이동평균보다 ${Number(gate.recovery_close_buffer_pct).toFixed(1)}% 이상 높음.`,
+    ];
+    if (!gate.entry_allowed) {
+        if (gate.fail_detail) lines.push(`현재 차단 사유: ${gate.fail_detail}`);
+        if (gate.next_bull_close != null) {
+            lines.push(`다음 확정 종가 전환 추정: QQQ ${Number(gate.next_bull_close).toFixed(2)} 이상 (국면 조건만의 추정치)`);
+        } else {
+            lines.push(`정확한 전환 종가: ${gate.current_close == null ? '데이터 부족으로 산출 불가' : '다음 거래일 종가만으로 전환 불가'}`);
+        }
+        if (gate.recovery_earliest_days != null) {
+            lines.push(`최초 전환 가능: 최소 ${gate.recovery_earliest_days}거래일 후, 이후 종가 조건 충족 시`);
+        }
+        if (gate.next_close_floor != null) {
+            lines.push(`다음 종가 하한: QQQ ${Number(gate.next_close_floor).toFixed(2)} (새 이동평균 급락 방지용; 매수 재개 기준이 아님)`);
+        }
+    }
+    panel.textContent = lines.join('\n');
 }
 
 // 태스크 기반 시장은 StrategyScheduler 가 없어 `running` 이 항상 false 다 — 상단 배지와

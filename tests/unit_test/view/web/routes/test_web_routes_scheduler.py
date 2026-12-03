@@ -339,6 +339,38 @@ async def test_overseas_scheduler_status_explains_task_only_surface(web_client, 
 
 
 @pytest.mark.asyncio
+async def test_overseas_scheduler_status_exposes_entry_gate_conditions(web_client, mock_web_ctx):
+    from services.market_regime_service import RegimeSnapshot
+    from services.us_market_regime_service import USMarketRegimeConfig
+
+    mock_web_ctx.scheduler.get_status = MagicMock(return_value={"running": False, "strategies": []})
+    mock_web_ctx.strategy_schedulers = {"domestic": mock_web_ctx.scheduler, "overseas_us": None}
+    mock_web_ctx.us_market_regime_service._cfg = USMarketRegimeConfig()
+    mock_web_ctx.us_market_regime_service.classify = AsyncMock(return_value=RegimeSnapshot(
+        market="US", trend_status="weak_trend", regime_label="bear",
+        snapshot_date="20261202", is_rising=False, net_change_pct=-0.81,
+        max_daily_drop_pct=-0.48, data_date="20261201", current_close=670.01,
+        fail_detail="MA trend weak", recovery_earliest_days=1,
+        next_close_floor=619.15, next_bull_close=None,
+    ))
+
+    data = web_client.get("/api/scheduler/status?market=overseas_us").json()
+
+    gate = data["us_entry_gate"]
+    assert gate["entry_allowed"] is False
+    assert gate["data_date"] == "20261201"
+    assert gate["fail_detail"] == "MA trend weak"
+    assert gate["next_bull_close"] is None
+    assert gate["next_close_floor"] == 619.15
+    assert gate["recovery_earliest_days"] == 1
+    assert gate["ma_period"] == 20
+    assert gate["rising_days"] == 3
+    assert gate["min_net_change_pct"] == -0.10
+    assert gate["hard_decline_pct"] == -0.50
+    assert gate["recovery_close_buffer_pct"] == 3.00
+
+
+@pytest.mark.asyncio
 async def test_scheduler_status_without_market_keeps_all_market_tasks(web_client, mock_web_ctx):
     """market 미지정 호출은 기존처럼 전체 시장 태스크를 반환한다."""
     mock_web_ctx.scheduler.get_status = MagicMock(return_value={"running": False, "strategies": []})

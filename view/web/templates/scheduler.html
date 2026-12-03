@@ -12,6 +12,13 @@
             </div>
         </div>
 
+        {% if scheduler_market == "overseas_us" %}
+        <div class="card">
+            <h3>미국장 신규 진입 조건</h3>
+            <div id="scheduler-us-entry-gate" style="white-space:pre-line;line-height:1.6;">시장 국면 조회 중</div>
+        </div>
+        {% endif %}
+
         <h3 style="margin:16px 0 8px; color:var(--text-primary);">전략 스케줄러</h3>
         <div id="scheduler-strategies"></div>
 
@@ -42,7 +49,7 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/js/scheduler.js?v=15"></script>
+<script src="/static/js/scheduler.js?v=16"></script>
 <script>
     window.SCHEDULER_MARKET = '{{ scheduler_market|default("domestic") }}';
     loadSchedulerStatus();
