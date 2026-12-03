@@ -59,8 +59,10 @@ class ConfigBootstrap:
         )
         ctx.virtual_repo.tm = ctx.market_clock
         ctx.virtual_trade_service.tm = ctx.market_clock
-        ctx.notification_service = NotificationService(ctx.market_clock)
         ctx.telegram_notification_repository = TelegramNotificationRepository()
+        ctx.notification_service = NotificationService(
+            ctx.market_clock, internal_backlog_repository=ctx.telegram_notification_repository,
+        )
         logger_log_dir = getattr(ctx.logger, "log_dir", "logs")
         if not isinstance(logger_log_dir, (str, Path)):
             logger_log_dir = "logs"

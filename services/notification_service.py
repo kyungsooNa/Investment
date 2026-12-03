@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import uuid
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
@@ -57,8 +58,9 @@ class NotificationService:
     MAX_EXTERNAL_QUEUE_SIZE = 500
     _EXT_DEDUP_WINDOW_SEC = 5  # 외부 핸들러 2차 dedup 윈도우 (초)
 
-    def __init__(self, market_clock: MarketClock):
+    def __init__(self, market_clock: MarketClock, internal_backlog_repository=None):
         self._market_clock = market_clock
+        self._internal_backlog_repository = internal_backlog_repository
         self._history: List[NotificationEvent] = []
         self._subscriber_queues: List[asyncio.Queue] = []
         self._external_handlers: List[Callable[..., Coroutine[Any, Any, None]]] = []
@@ -90,6 +92,15 @@ class NotificationService:
         self._history.append(event)
         if len(self._history) > self.MAX_HISTORY:
             self._history = self._history[-self.MAX_HISTORY:]
+
+        if (self._internal_backlog_repository is not None
+                and category in (NotificationCategory.BACKGROUND, NotificationCategory.SYSTEM)
+                and level in (NotificationLevel.INFO, NotificationLevel.WARNING)
+                and event.metadata.get("telegram_channel") != "report"):
+            try:
+                self._internal_backlog_repository.record_internal_backlog(event)
+            except Exception:
+                logging.getLogger(__name__).exception("내부 백로그 알림 저장 실패")
 
         json_data = json.dumps(event.to_dict(), ensure_ascii=False)
         for queue in list(self._subscriber_queues):

@@ -46,6 +46,16 @@ async def get_recent_telegram_notifications(
     return {"notifications": items}
 
 
+@router.get("/notifications/backlog/recent")
+async def get_internal_backlog_notifications(
+    count: int = Query(200, ge=1, le=200),
+):
+    """텔레그램 대신 내부에 보관한 백로그 알림 조회."""
+    ctx = _get_ctx()
+    items = ctx.telegram_notification_repository.get_internal_backlog(count=count)
+    return {"notifications": items}
+
+
 @router.get("/notifications/stream")
 async def stream_notifications(request: Request):
     """SSE 스트리밍: 알림 이벤트를 실시간으로 브라우저에 전달."""

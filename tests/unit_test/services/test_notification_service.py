@@ -60,6 +60,19 @@ async def test_emit_basic(manager):
     assert len(manager._history) == 1
     assert manager._history[0] == event
 
+
+@pytest.mark.asyncio
+async def test_emit_persists_internal_backlog_without_telegram_handler(mock_market_clock):
+    repository = MagicMock()
+    manager = NotificationService(mock_market_clock, internal_backlog_repository=repository)
+
+    event = await manager.emit(NotificationCategory.BACKGROUND, NotificationLevel.WARNING, "지연", "수집 지연")
+    await manager.emit(NotificationCategory.SYSTEM, NotificationLevel.ERROR, "장애", "DB 연결 실패")
+    await manager.emit(NotificationCategory.STRATEGY, NotificationLevel.INFO, "전략", "신호")
+    await manager.emit(NotificationCategory.SYSTEM, NotificationLevel.WARNING, "리포트", "완료", metadata={"telegram_channel": "report"})
+
+    repository.record_internal_backlog.assert_called_once_with(event)
+
 @pytest.mark.asyncio
 async def test_emit_sends_to_subscribers(manager):
     """emit 시 구독자 큐에 데이터가 전송되는지 테스트합니다."""

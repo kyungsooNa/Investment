@@ -178,7 +178,7 @@ async def test_handle_event_escapes_dynamic_html_text(telegram_notifier):
         id="market_timing",
         timestamp="2026-06-10T09:00:08+09:00",
         category=NotificationCategory.SYSTEM,
-        level=NotificationLevel.WARNING,
+        level=NotificationLevel.ERROR,
         title="마켓타이밍 검사 & 차단",
         message="KOSDAQ: MA hard decline: -0.64% < -0.50%",
         metadata={},
@@ -286,7 +286,7 @@ async def test_handle_event_formats_resolved_market_alert_as_recovered_even_if_e
 
 @pytest.mark.asyncio
 async def test_handle_event_backlog_bot(telegram_notifier, background_event):
-    """BACKGROUND 카테고리 이벤트가 backlog_bot_token API URL로 전송되는지 테스트"""
+    """정보성 BACKGROUND 알림은 텔레그램에 전송하지 않는다."""
     with patch("aiohttp.ClientSession.post") as mock_post:
         mock_response = AsyncMock()
         mock_response.status = 200
@@ -295,17 +295,18 @@ async def test_handle_event_backlog_bot(telegram_notifier, background_event):
         # 백그라운드 이벤트 처리 실행
         await telegram_notifier.handle_event(background_event)
 
-        mock_post.assert_called_once()
-        
-        # 호출될 때 전달된 URL 검증 (backlog_api_url이어야 함)
-        call_args, call_kwargs = mock_post.call_args
-        assert call_args[0] == telegram_notifier.backlog_api_url
-        
-        payload = call_kwargs.get("json")
-        assert payload is not None
-        assert payload["chat_id"] == "test_chat_id"
-        assert "[BACKGROUND] 백그라운드 작업 완료" in payload["text"]
-        assert "데이터 수집이 완료되었습니다." in payload["text"]
+        mock_post.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_backlog_force_external_does_not_send_warning(telegram_notifier, background_event):
+    background_event.level = NotificationLevel.WARNING
+    background_event.metadata = {"force_external": True}
+
+    with patch("aiohttp.ClientSession.post") as mock_post:
+        await telegram_notifier.handle_event(background_event)
+
+    mock_post.assert_not_called()
 
 @pytest.mark.asyncio
 async def test_handle_event_system_bot(telegram_notifier, system_event):

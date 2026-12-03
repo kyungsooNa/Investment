@@ -30,6 +30,57 @@ class TelegramNotificationRepository:
                 "CREATE INDEX IF NOT EXISTS idx_telegram_notifications_sent_at "
                 "ON telegram_notifications(sent_at)"
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS internal_backlog_notifications (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    occurred_at TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    level TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    message TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_internal_backlog_occurred_at "
+                "ON internal_backlog_notifications(occurred_at)"
+            )
+
+    def record_internal_backlog(self, event) -> None:
+        with sqlite3.connect(self._db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO internal_backlog_notifications(occurred_at, category, level, title, message)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (event.timestamp, event.category.value, event.level.value, event.title, event.message),
+            )
+
+    def get_internal_backlog(self, count: int = 200) -> list[dict]:
+        with sqlite3.connect(self._db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                """
+                SELECT id, occurred_at, category, level, title, message
+                FROM internal_backlog_notifications
+                ORDER BY occurred_at DESC, id DESC
+                LIMIT ?
+                """,
+                (count,),
+            ).fetchall()
+        return [
+            {
+                "id": f"backlog-{row['id']}",
+                "timestamp": row["occurred_at"],
+                "category": row["category"],
+                "level": row["level"],
+                "title": row["title"],
+                "message": row["message"],
+                "metadata": {},
+            }
+            for row in rows
+        ]
 
     def record(
         self,

@@ -1,6 +1,26 @@
 from datetime import datetime
 
 from repositories.telegram_notification_repository import TelegramNotificationRepository
+from services.notification_service import NotificationCategory, NotificationEvent, NotificationLevel
+
+
+def test_internal_backlog_persists_separately_from_sent_telegram(tmp_path):
+    db_path = tmp_path / "telegram_notifications.db"
+    repository = TelegramNotificationRepository(db_path)
+    event = NotificationEvent(
+        id="background-1", timestamp="2026-12-03T10:00:00+09:00",
+        category=NotificationCategory.BACKGROUND, level=NotificationLevel.INFO,
+        title="수집 완료", message="50종목", metadata={},
+    )
+
+    repository.record_internal_backlog(event)
+    reopened = TelegramNotificationRepository(db_path)
+
+    assert reopened.get_internal_backlog(count=10) == [{
+        "id": "backlog-1", "timestamp": event.timestamp, "category": "BACKGROUND",
+        "level": "info", "title": event.title, "message": event.message, "metadata": {},
+    }]
+    assert reopened.get_recent() == []
 
 
 def test_records_and_returns_only_requested_day_latest_first(tmp_path):

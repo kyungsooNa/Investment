@@ -179,6 +179,8 @@ class TelegramNotifier:
             api_url = self.backlog_api_url
         else:
             return
+        if source == "backlog" and event.level in (NotificationLevel.INFO, NotificationLevel.WARNING):
+            return
         
         level_emoji = _level_emoji_for_event(event)
 
