@@ -56,6 +56,9 @@ FORECAST_FEATURES: tuple[FeatureSpec, ...] = tuple(
     f for f in US_FEATURES if f.name in ("sox", "ndx", "spx", "ewy", "vix", "usdkrw")
 )
 MU = FeatureSpec("mu", "마이크론(MU)", +1, "MU")
+# 알림 한 줄에 담기 위한 짧은 표기.
+_SHORT_FEATURE_LABELS = {"sox": "SOX", "ndx": "나스닥100", "spx": "S&P500", "ewy": "EWY",
+                         "vix": "VIX", "usdkrw": "환율", "mu": "MU"}
 
 
 @dataclass(frozen=True)
@@ -699,66 +702,51 @@ class PremarketDirectionService:
         )
 
     async def _notify(self, result: dict) -> None:
-        lines = ["오늘 예측", f"기준: 양음봉은 당일 시가, 전일 대비는 {result['base_date']} 종가"]
+        def arrow(probability: float) -> str:
+            return f"{'▲' if probability >= 0.5 else '▼'} {max(probability, 1 - probability) * 100:.0f}%"
+
+        def body_name(change: float) -> str:
+            return "양봉" if change > 0 else "음봉" if change < 0 else "도지"
+
+        lines = [f"📅 오늘 예측 ({result['base_date']} 종가 대비)"]
         for t in result["targets"]:
-            body_text = (f"{describe_body(t['body_probability'])} ({t['body_outlook']})"
-                         if t.get("body_signal") else
-                         f"판단 보류 (모델 추정 {describe_body(t['body_probability'])}, 참고용)")
-            lines.append(
-                f"• {t['name']}\n"
-                f"  양음봉: {body_text}\n"
-                f"  전일 대비: {describe(t['probability'])} ({t['outlook']})"
-            )
-        lines.append("\n밤사이 입력 지표")
-        lines.extend(
-            "• " + " · ".join(f"{f['label']} {f['value'] * 100:+.2f}%" for f in group)
-            for group in (result["features"][i:i + 3] for i in range(0, len(result["features"]), 3))
-        )
+            body = f" | {describe_body(t['body_probability'])}" if t.get("body_signal") else ""
+            lines.append(f"• {t['name']} {describe(t['probability']).replace(' 마감', '')} · {t['outlook']}{body}")
+        if result["features"]:
+            lines.append("🌙 밤사이 " + " · ".join(
+                f"{_SHORT_FEATURE_LABELS.get(f.get('name'), f['label'])} {f['value'] * 100:+.2f}%"
+                for f in result["features"]
+            ))
         previous = [t for t in result["targets"] if t.get("previous")]
         if previous:
-            prev_date = previous[0]["previous"]["date"]
-            lines.append(f"\n전 거래일 결과 ({prev_date})")
+            hits = sum(_is_hit(t["previous"]["probability"], t["previous"]["actual_change"]) for t in previous)
+            lines.append(f"\n📋 전 거래일({previous[0]['previous']['date']}) {hits}/{len(previous)} 적중")
             for t in previous:
                 past = t["previous"]
-                if past.get("body_probability") is not None and past.get("actual_body_change") is not None:
-                    actual_body = "양봉" if past["actual_body_change"] > 0 else "음봉" if past["actual_body_change"] < 0 else "도지"
-                    body_result = (
-                        "적중" if _is_body_hit(past["body_probability"], past["actual_body_change"]) else "실패"
-                    ) if past.get("body_signal") else "참고용"
-                    lines.append(
-                        f"• {t['name']}\n"
-                        f"  양음봉: {describe_body(past['body_probability'])} → 실제 {actual_body} "
-                        f"{body_result}\n"
-                        f"  전일 대비: {describe(past['probability'])} → 실제 "
-                        f"{past['actual_change'] * 100:+.2f}% "
-                        f"{'적중' if _is_hit(past['probability'], past['actual_change']) else '실패'}"
-                    )
-                else:
-                    lines.append(
-                        f"• {t['name']}: 전일 대비 {describe(past['probability'])} → 실제 "
-                        f"{past['actual_change'] * 100:+.2f}% "
-                        f"{'적중' if _is_hit(past['probability'], past['actual_change']) else '실패'}"
-                    )
+                line = (f"• {t['name']} {arrow(past['probability'])} → {past['actual_change'] * 100:+.2f}% "
+                        f"{'✅' if _is_hit(past['probability'], past['actual_change']) else '❌'}")
+                if past.get("body_signal") and past.get("actual_body_change") is not None:
+                    line += (f" | {describe_body(past['body_probability'])} → {body_name(past['actual_body_change'])} "
+                             f"{'✅' if _is_body_hit(past['body_probability'], past['actual_body_change']) else '❌'}")
+                lines.append(line)
         tracked = [t for t in result["targets"] if t.get("track", {}).get("n") or t.get("body_track", {}).get("n")]
         if tracked:
-            lines.append(f"\n최근 최대 {TRACK_WINDOW}회 새 기준 신호 적중 (기록된 날 기준)")
+            parts = []
             for t in tracked:
                 body = t.get("body_track", {"hits": 0, "n": 0})
-                lines.append(
-                    f"• {t['name']}: 양음봉 {body['hits']}/{body['n']}일 · "
-                    f"전일 대비 {t['track']['hits']}/{t['track']['n']}일"
-                )
+                part = f"{t['name']} {t['track']['hits']}/{t['track']['n']}"
+                if body["n"]:
+                    part += f"(양음봉 {body['hits']}/{body['n']})"
+                parts.append(part)
             sample_count = min(n for t in tracked
                                for n in (t.get("track", {}).get("n", 0),
                                          t.get("body_track", {}).get("n", 0)) if n)
-            if sample_count < TRACK_WINDOW:
-                lines.append(f"※ 기록 {sample_count}회는 확률 정확도를 판단하기에 부족")
+            note = " · 표본 부족" if sample_count < TRACK_WINDOW else ""
+            lines.append(f"📈 최근 {TRACK_WINDOW}회 적중: " + " · ".join(parts) + note)
         else:
-            lines.append("\n새 기준 적중 기록 쌓는 중")
-        message = "\n".join(lines) + (
-            "\n※ 양음봉은 종가>시가, 전일 대비는 종가>전일종가 기준. 확률은 보정 검증 전 모델 추정치이며 각각 별도 모델·적중률. "
-            "양음봉 예측은 과거 약 50% 수준이라 단독 진입 근거 아님"
-        )
+            lines.append("📈 적중 기록 쌓는 중")
+        lines.append("※ 확률은 모델 추정치. 양음봉(종가>시가)은 하이닉스 우세 구간만 표시")
+        message = "\n".join(lines)
         await self._notification_service.emit(
             category=NotificationCategory.STRATEGY,
             level=NotificationLevel.INFO,
