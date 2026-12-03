@@ -377,6 +377,9 @@ def test_policy_track_counts_only_recorded_new_signals():
                                     "probability": 0.3, "actual_change": 0.01,
                                     "body_probability": 0.8, "body_signal": False,
                                     "actual_body_change": -0.01}},
+        # 중립(40~60%)은 장전 알림에서 판단 보류이므로 신호 집계에서 뺀다.
+        "2026-12-04": {"000660": {"signal_policy_version": SIGNAL_POLICY_VERSION,
+                                    "probability": 0.55, "actual_change": -0.01}},
     }
     assert summarize_policy_track(history, "000660", body=False)["hits"] == 1
     assert summarize_policy_track(history, "000660", body=False)["n"] == 2
@@ -532,6 +535,21 @@ async def test_notification_shows_previous_body_result_only_for_signal():
 
 
 @pytest.mark.asyncio
+async def test_notification_marks_previous_neutral_direction_without_hit_count():
+    notifier = MagicMock(emit=AsyncMock())
+    svc = _service(FakeFetcher(today_open=None), notifier=notifier)
+    await svc._notify({
+        "base_date": "2026-12-03", "features": [],
+        "targets": [{"code": "KOSPI", "name": "코스피", "body_probability": 0.5,
+                     "probability": 0.5, "outlook": "중립",
+                     "previous": {"date": "2026-12-03", "probability": 0.46, "actual_change": 0.0317}}],
+    })
+    message = notifier.emit.await_args.kwargs["message"]
+    assert "📋 전 거래일(2026-12-03) 0/0 적중" in message
+    assert "• 코스피 ▼ 54% → +3.17% · 중립" in message
+
+
+@pytest.mark.asyncio
 async def test_refresh_without_history_path_does_not_persist(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     result = await _service(FakeFetcher(today_open=None)).refresh(notify=False)
@@ -564,11 +582,8 @@ async def test_close_notification_shows_reference_body_accuracy_when_no_body_sig
     await svc._notify_result({"date": "2026-12-02", "targets": targets})
 
     alert = notifier.emit.await_args.kwargs
-    assert "양음봉 신호 0/0 · 참고 예측 1/3" in alert["title"]
-    assert "양음봉 신호 0/0 · 참고 예측 1/3" in alert["message"]
-    assert "🔴 참고·실패 | 양음봉: 📈 양봉 53% → 실제 📉 음봉(-0.64%)" in alert["message"]
-    assert "🔴 참고·실패 | 양음봉: 📈 양봉 58% → 실제 📉 음봉(-1.13%)" in alert["message"]
-    assert "🟢 참고·적중 | 양음봉: 📉 음봉 59% → 실제 📉 음봉(-1.53%)" in alert["message"]
+    assert alert["title"] == "🎯 장마감 예측 결과 (2026-12-02) — 신호 3/3 적중"
+    assert "🕯 양음봉 참고 1/3: 코스피 ❌ · 코스닥 ❌ · SK하이닉스 ✅" in alert["message"]
     assert alert["metadata"]["hits"]["000660"]["body"] is None
 
 
@@ -622,13 +637,52 @@ async def test_report_close_fills_today_actual_and_notifies_hit_and_totals(tmp_p
     kwargs = notifier.emit.await_args.kwargs
     assert kwargs["metadata"]["force_external"] is True
     assert kwargs["metadata"]["event"] == "premarket_direction_result"
-    assert kwargs["title"].startswith("🎯 장마감 양음봉·종가 예측 결과")
-    message = kwargs["message"]
-    assert "🎯 오늘 방향 신호 2/3 적중\n전일 대비 1/2 · 양음봉 신호 1/1 · 참고 예측 1/1" in message
-    assert "• 코스피  🎯 1/1\n  🟢 참고·적중 | 양음봉: 📈 양봉 80% → 실제 📈 양봉(+1.03%)\n  ✅ 적중 | 전일 대비: 📉 하락 마감 77% → 실제 📉 하락(-2.00%)" in message
-    assert "• SK하이닉스  🎯 1/2\n  ✅ 적중 | 양음봉: 📈 양봉 80% → 실제 📈 양봉(+1.03%)\n  ❌ 실패 | 전일 대비: 📈 상승 마감 70% → 실제 📉 하락(-2.00%)" in message
-    assert "새 기준 누적 신호 적중\n• 코스피: 양음봉 0/0일 · 전일 대비 2/2일" in message
-    assert "※ 양음봉 등락률은 당일 시가, 전일 대비 등락률은 전 거래일 종가 기준" in message
+    assert kwargs["title"] == "🎯 장마감 예측 결과 (2026-11-19) — 신호 2/3 적중"
+    assert kwargs["message"] == (
+        "🎯 신호 2/3 적중 (전일 대비 1/2 · 양음봉 1/1)\n"
+        "✅ 적중 | 코스피 ▼ 77% → -2.00%\n"
+        "❌ 실패 | SK하이닉스 ▲ 70% → -2.00%\n"
+        "✅ 적중 | SK하이닉스 양음봉 양봉 80% → 양봉(+1.03%)\n"
+        "🕯 양음봉 참고 1/1: 코스피 ✅\n"
+        "📈 누적 신호 적중: 코스피 2/2 · SK하이닉스 0/1(양음봉 1/1)\n"
+        "※ 중립(40~60%)은 집계 제외 · 양음봉은 당일 시가, 전일 대비는 전일 종가 기준"
+    )
+
+
+@pytest.mark.asyncio
+async def test_report_close_does_not_count_neutral_direction_as_signal(tmp_path):
+    path = tmp_path / "history.json"
+    fetcher = FakeFetcher(today_open=1.0)
+    prev_close = fetcher.kr[-2]["close"]
+    fetcher.kr[-1].update(open=prev_close, close=prev_close * 1.03)  # 전일 대비 +3%
+    path.write_text(json.dumps({
+        "2026-11-19": {"KOSPI": {"signal_policy_version": SIGNAL_POLICY_VERSION,
+                                   "probability": 0.46, "actual_change": None}},
+    }), encoding="utf-8")
+    notifier = MagicMock(emit=AsyncMock())
+
+    result = await _service(fetcher, notifier=notifier, history_path=path).report_close("2026-11-19")
+
+    kospi = result["targets"][0]
+    assert kospi["direction_signal"] is False
+    assert kospi["score"] == {"hits": 0, "total": 0}
+    kwargs = notifier.emit.await_args.kwargs
+    assert kwargs["title"].endswith("신호 0/0 적중")
+    assert "➖ 중립 | 코스피 ▼ 54% → +3.00%" in kwargs["message"]
+    assert kwargs["metadata"]["hits"]["KOSPI"]["direction"] is None
+
+
+@pytest.mark.asyncio
+async def test_report_close_skips_alert_for_records_before_signal_policy(tmp_path):
+    path = tmp_path / "history.json"
+    path.write_text(json.dumps({
+        "2026-11-19": {"KOSPI": {"probability": 0.8, "actual_change": None}},
+    }), encoding="utf-8")
+    notifier = MagicMock(emit=AsyncMock())
+
+    await _service(FakeFetcher(today_open=1.0), notifier=notifier, history_path=path).report_close("2026-11-19")
+
+    notifier.emit.assert_not_awaited()
 
 
 @pytest.mark.asyncio
