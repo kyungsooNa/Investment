@@ -79,6 +79,19 @@ def test_get_recent_telegram_notifications(mock_get_ctx, client, mock_ctx):
     mock_ctx.telegram_notification_repository.get_recent.assert_called_once_with(count=100)
 
 
+@patch("view.web.routes.notification._get_ctx")
+def test_get_internal_backlog_notifications(mock_get_ctx, client, mock_ctx):
+    mock_get_ctx.return_value = mock_ctx
+    expected = [{"id": "backlog-1", "category": "BACKGROUND", "title": "수집 완료"}]
+    mock_ctx.telegram_notification_repository.get_internal_backlog.return_value = expected
+
+    response = client.get("/notifications/backlog/recent?count=100")
+
+    assert response.status_code == 200
+    assert response.json() == {"notifications": expected}
+    mock_ctx.telegram_notification_repository.get_internal_backlog.assert_called_once_with(count=100)
+
+
 def test_web_notification_center_exposes_recent_telegram_filter():
     template = Path("view/web/templates/base.html").read_text(encoding="utf-8")
     script = Path("view/web/static/js/notifications.js").read_text(encoding="utf-8")
@@ -88,6 +101,8 @@ def test_web_notification_center_exposes_recent_telegram_filter():
     assert "/api/notifications/telegram/recent?count=200" in script
     assert "최근 발송된 Telegram 알림이 없습니다." in script
     assert ".notif-message {\n    white-space: pre-wrap;" in stylesheet
+    assert "filterNotifications('BACKLOG')" in template
+    assert "/api/notifications/backlog/recent?count=200" in script
 
 @pytest.mark.asyncio
 @patch("view.web.routes.notification._get_ctx")

@@ -56,8 +56,8 @@
     "sha256": "19b9c3d254a11a6188adcaa7da60e5ce19c51442b3b9330dfa1f4b50189051a3"
   },
   "js/notifications.js": {
-    "version": 4,
-    "sha256": "032f49ea5ee2a5d9038162e014015e52125fef16b9367b8dbdad1f3b698196b0"
+    "version": 5,
+    "sha256": "c3986e21033a1ac3ee7f32a7917c1bb32c6ea160bb18620706ec1456c74321a0"
   },
   "js/operator_dashboard.js": {
     "version": 5,

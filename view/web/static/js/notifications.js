@@ -6,6 +6,7 @@ let _notifUnreadCount = 0;
 let _notifCurrentFilter = 'all';
 let _notifPanelOpen = false;
 let _telegramNotifications = [];
+let _backlogNotifications = [];
 
 document.addEventListener('DOMContentLoaded', () => {
     initNotifications();
@@ -105,6 +106,16 @@ function filterNotifications(category) {
             });
         return;
     }
+    if (category === 'BACKLOG') {
+        fetch('/api/notifications/backlog/recent?count=200')
+            .then(r => r.json())
+            .then(data => {
+                _backlogNotifications = data.notifications || [];
+                renderNotifications();
+            })
+            .catch(() => renderNotifications());
+        return;
+    }
     renderNotifications();
 }
 
@@ -112,13 +123,15 @@ function renderNotifications() {
     const list = document.getElementById('notification-list');
     if (!list) return;
 
-    let items = _notifCurrentFilter === 'TELEGRAM' ? _telegramNotifications : _notifications;
-    if (_notifCurrentFilter !== 'all' && _notifCurrentFilter !== 'TELEGRAM') {
+    let items = _notifCurrentFilter === 'TELEGRAM' ? _telegramNotifications
+        : _notifCurrentFilter === 'BACKLOG' ? _backlogNotifications : _notifications;
+    if (_notifCurrentFilter !== 'all' && _notifCurrentFilter !== 'TELEGRAM' && _notifCurrentFilter !== 'BACKLOG') {
         items = items.filter(n => n.category === _notifCurrentFilter);
     }
 
     if (items.length === 0) {
-        const message = _notifCurrentFilter === 'TELEGRAM' ? '최근 발송된 Telegram 알림이 없습니다.' : '알림이 없습니다.';
+        const message = _notifCurrentFilter === 'TELEGRAM' ? '최근 발송된 Telegram 알림이 없습니다.'
+            : _notifCurrentFilter === 'BACKLOG' ? '저장된 백로그 알림이 없습니다.' : '알림이 없습니다.';
         list.innerHTML = `<div class="notification-empty">${message}</div>`;
         return;
     }
