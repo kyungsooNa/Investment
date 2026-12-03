@@ -488,6 +488,7 @@ async def test_notification_separates_forecast_previous_results_and_sample_sizes
     assert message == (
         "📅 오늘 예측 (2026-11-23 종가 대비)\n"
         "• 코스피 ▲ 상승 99% · 상승 우세\n"
+        "• 양음봉: 신호 없음 (판단 보류)\n"
         "🌙 밤사이 SOX +14.03%\n"
         "\n📋 전 거래일(2026-11-23) 1/1 적중\n"
         "• 코스피 ▼ 97% → -3.31% ✅\n"
@@ -508,6 +509,7 @@ async def test_notification_keeps_clear_hynix_body_signal():
     })
     message = notifier.emit.await_args.kwargs["message"]
     assert "• SK하이닉스 ▲ 상승 73% · 상승 우세 | 음봉 62%" in message
+    assert "신호 없음" not in message
     assert "📈 적중 기록 쌓는 중" in message
 
 

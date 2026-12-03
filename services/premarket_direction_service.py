@@ -712,6 +712,8 @@ class PremarketDirectionService:
         for t in result["targets"]:
             body = f" | {describe_body(t['body_probability'])}" if t.get("body_signal") else ""
             lines.append(f"• {t['name']} {describe(t['probability']).replace(' 마감', '')} · {t['outlook']}{body}")
+        if not any(t.get("body_signal") for t in result["targets"]):
+            lines.append("• 양음봉: 신호 없음 (판단 보류)")
         if result["features"]:
             lines.append("🌙 밤사이 " + " · ".join(
                 f"{_SHORT_FEATURE_LABELS.get(f.get('name'), f['label'])} {f['value'] * 100:+.2f}%"
