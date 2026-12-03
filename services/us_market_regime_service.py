@@ -129,6 +129,13 @@ class USMarketRegimeService(MarketRegimeService):
             msg += f"• 사유: {snap.fail_detail}\n"
         if not snap.is_rising:
             msg += "• 미국장 장중 전략 신규 매수 차단 (시장 국면 게이트 적용 전략)\n"
+            msg += (
+                f"• 재개 조건: QQQ MA({self._cfg.ma_period}) 최근 {self._cfg.rising_days}일 중 "
+                f"하루 하락폭 {self._cfg.hard_decline_pct:.2f}% 미만이 없고, "
+                f"순변화 {self._cfg.min_net_change_pct:.2f}% 이상 또는 회복 조건 충족. "
+                "회복 조건은 종가가 MA 위이고 최근 2거래일 중 상승이 있으며, "
+                f"MA 비하락 또는 종가가 MA보다 {self._cfg.recovery_close_buffer_pct:.1f}% 이상 높은 경우입니다.\n"
+            )
             if snap.next_bull_close is not None and snap.current_close:
                 rise_pct = (snap.next_bull_close / snap.current_close - 1) * 100
                 msg += (
@@ -137,14 +144,14 @@ class USMarketRegimeService(MarketRegimeService):
                     "국면 게이트만의 예상치이며 개별 전략 조건은 별도입니다.\n"
                 )
             elif snap.current_close is not None:
-                msg += "• 다음 거래일 종가만으로는 전환 불가 — 과거 급락 구간 해소 대기.\n"
+                msg += "• 정확한 전환 종가: 다음 거래일 종가만으로는 전환 불가 — 과거 급락 구간 해소 대기.\n"
         msg += f"• 최근 MA({self._cfg.ma_period}) 추이: {ma_str}"
         if not snap.is_rising and snap.recovery_earliest_days is not None:
             msg += f"\n• 최초 전환 가능: 최소 {snap.recovery_earliest_days}거래일 후 (이후 종가 조건 충족 시)"
         if not snap.is_rising and snap.next_close_floor is not None:
             msg += (
                 f"\n• 다음 종가 하한: {snap.next_close_floor:,.2f} "
-                f"(새 MA 급락 -{abs(self._cfg.hard_decline_pct):.2f}% 방지)"
+                f"(새 MA 급락 -{abs(self._cfg.hard_decline_pct):.2f}% 방지; 매수 재개 기준이 아님)"
             )
 
         title = "미국장 마켓 타이밍 갱신"

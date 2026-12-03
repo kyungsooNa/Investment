@@ -154,6 +154,30 @@ async def get_scheduler_status(market: str | None = None):
     # market 을 명시한 호출(시장별 스케줄러 페이지)은 해당 시장 태스크만 본다.
     if market is None:
         status["market_tasks"] = _market_task_status(ctx)
+    if selected_market == "overseas_us":
+        regime = getattr(ctx, "us_market_regime_service", None)
+        classify = getattr(regime, "classify", None)
+        if asyncio.iscoroutinefunction(classify):
+            try:
+                snap = await classify("US")
+                cfg = regime._cfg
+                status["us_entry_gate"] = {
+                    "entry_allowed": snap.is_rising,
+                    "regime": snap.regime_label,
+                    "data_date": snap.data_date,
+                    "current_close": snap.current_close,
+                    "fail_detail": snap.fail_detail,
+                    "next_bull_close": snap.next_bull_close,
+                    "next_close_floor": snap.next_close_floor,
+                    "recovery_earliest_days": snap.recovery_earliest_days,
+                    "ma_period": cfg.ma_period,
+                    "rising_days": cfg.rising_days,
+                    "min_net_change_pct": cfg.min_net_change_pct,
+                    "hard_decline_pct": cfg.hard_decline_pct,
+                    "recovery_close_buffer_pct": cfg.recovery_close_buffer_pct,
+                }
+            except Exception:
+                status["us_entry_gate"] = None
     
     # [BugFix] 보유 종목명 보정
     mapper = getattr(ctx, 'stock_code_repository', None)

@@ -287,3 +287,9 @@ async def test_bear_alert_does_not_promise_next_day_recovery_after_hard_decline(
     assert "미국장 장중 전략 신규 매수 차단" in message
     assert "다음 거래일 종가만으로는 전환 불가" in message
     assert "직전 종가 대비" not in message
+    assert "다음 종가 하한" in message
+    assert "매수 재개 기준이 아님" in message
+    assert "정확한 전환 종가" in message
+    assert "재개 조건" in message
+    assert "-0.10%" in message
+    assert "회복 조건" in message
