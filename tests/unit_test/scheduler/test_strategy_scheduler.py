@@ -3301,6 +3301,24 @@ class TestStrategyScheduler(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args[2], "[인버스ETF레짐] KODEX 인버스 가상매수 성공")
         self.assertIn("상태: 가상체결 기록(증권사 주문 미전송)", args[3])
 
+    async def test_execute_buy_signal_dry_run_uses_recorded_qty_in_notification_and_history(self):
+        """수량 미지정 매수 신호도 가상 기록 수량 1주를 알림과 이력에 표시한다."""
+        scheduler, vm, _, _, _ = self._make_scheduler(dry_run=True)
+        notifier = AsyncMock()
+        scheduler._notification_service = notifier
+        signal = TradeSignal(
+            code="003490", name="대한항공", action="BUY",
+            price=31900, reason="VBO돌파", strategy_name="래리윌리엄스VBO",
+        )
+
+        await scheduler._execute_signal(signal)
+
+        self.assertEqual(vm.log_buy_async.await_args.args[3], 1)
+        self.assertEqual(scheduler._signal_history[-1].qty, 1)
+        _, kwargs = notifier.emit.await_args
+        self.assertIn("주문: 31,900원 × 1주", notifier.emit.await_args.args[3])
+        self.assertEqual(kwargs["metadata"]["qty"], 1)
+
     async def test_execute_sell_signal_notification_includes_estimated_return_rate(self):
         """실전 매도 알림은 체결 확정 전에도 보유 매수가 기준 수익률을 포함한다."""
         scheduler, vm, oes, _, _ = self._make_scheduler(dry_run=False)

@@ -1170,6 +1170,7 @@ class StrategyScheduler:
         if self._dry_run:
             if signal.action == "BUY":
                 dry_qty = signal.qty if signal.qty is not None else 1
+                signal.qty = dry_qty
                 self._log_signal_to_order_latency(signal, tid)
                 await self._virtual_trade_service.log_buy_async(
                     signal.strategy_name, signal.code, log_price, dry_qty,
