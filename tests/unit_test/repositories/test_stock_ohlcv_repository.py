@@ -533,6 +533,28 @@ class TestGetYtdReturnRanking:
         assert [row["code"] for row in result] == ["A002"]
 
     @pytest.mark.asyncio
+    async def test_as_of_date_uses_previous_available_snapshot(self, repo):
+        await repo.upsert_ohlcv([
+            _make_ohlcv("A001", "20260102", close=100),
+            _make_ohlcv("A002", "20260102", close=100),
+        ])
+        await repo.upsert_daily_snapshot("20260710", [
+            _make_snapshot("A001", price=200, market="KOSPI"),
+            _make_snapshot("A002", price=150, market="KOSPI"),
+        ])
+        await repo.upsert_daily_snapshot("20260717", [
+            _make_snapshot("A001", price=150, market="KOSPI"),
+            _make_snapshot("A002", price=250, market="KOSPI"),
+        ])
+
+        rows = await repo.get_ytd_return_ranking(
+            limit=10, market="KOSPI", as_of_date="20260712",
+        )
+
+        assert [row["code"] for row in rows] == ["A001", "A002"]
+        assert rows[0]["latest_date"] == "20260710"
+
+    @pytest.mark.asyncio
     async def test_ignores_malformed_ohlcv_dates_when_finding_base_date(self, repo):
         """일부 ohlcv 레코드에 잘못된 형식(자릿수 오류) 날짜가 섞여 있어도 정상 8자리 날짜만 기준일로 채택한다."""
         await repo.upsert_ohlcv([

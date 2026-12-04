@@ -584,16 +584,25 @@ class StockOhlcvRepository:
             self._logger.error(f"StockOhlcvRepository 시가총액 스냅샷 조회 실패: {e}")
             return []
 
-    async def get_ytd_return_ranking(self, limit: int = 100, market: Optional[str] = None) -> List[Dict]:
+    async def get_ytd_return_ranking(
+        self, limit: int = 100, market: Optional[str] = None,
+        as_of_date: Optional[str] = None,
+    ) -> List[Dict]:
         """최신 거래일(daily_prices)과 연초 첫 종가(ohlcv)를 비교한 YTD 수익률 랭킹.
 
         daily_prices 스냅샷 수집은 특정 시점부터 시작되어 연초 데이터가 없을 수 있으므로,
         연초 기준가는 더 오래 축적된 ohlcv 테이블에서 조회한다.
         market: "KOSPI"/"KOSDAQ" 지정 시 해당 시장으로 필터링, None/"ALL"이면 전체.
+        as_of_date: 지정일 이하 마지막 스냅샷을 사용한다. None이면 최신 스냅샷.
         """
         try:
             async with self._get_read_connection() as conn:
-                async with conn.execute("SELECT MAX(trade_date) FROM daily_prices") as cursor:
+                latest_query = "SELECT MAX(trade_date) FROM daily_prices"
+                latest_params = ()
+                if as_of_date:
+                    latest_query += " WHERE trade_date <= ?"
+                    latest_params = (as_of_date,)
+                async with conn.execute(latest_query, latest_params) as cursor:
                     latest_row = await cursor.fetchone()
                 latest_date = latest_row[0] if latest_row and latest_row[0] else None
                 if not latest_date:

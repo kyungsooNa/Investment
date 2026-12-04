@@ -120,9 +120,14 @@ class StockRepository:
         """특정 거래일의 전체 종목 스냅샷을 시가총액 내림차순으로 조회."""
         return await self._ohlcv_repo.get_all_daily_snapshots(trade_date)
 
-    async def get_ytd_return_ranking(self, limit: int = 100, market: Optional[str] = None) -> List[Dict]:
-        """최신 거래일 기준 YTD 수익률 랭킹 조회."""
-        return await self._ohlcv_repo.get_ytd_return_ranking(limit=limit, market=market)
+    async def get_ytd_return_ranking(
+        self, limit: int = 100, market: Optional[str] = None,
+        as_of_date: Optional[str] = None,
+    ) -> List[Dict]:
+        """지정 기준일 이하 최신 거래일의 YTD 수익률 랭킹 조회."""
+        return await self._ohlcv_repo.get_ytd_return_ranking(
+            limit=limit, market=market, as_of_date=as_of_date,
+        )
 
     async def get_market_cap_snapshot(self, limit: int = 300, market: Optional[str] = None) -> List[Dict]:
         """최신 거래일 기준 시가총액 상위 스냅샷 조회 (국내 히트맵용)."""

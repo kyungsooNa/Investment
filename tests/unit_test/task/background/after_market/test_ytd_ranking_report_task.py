@@ -19,7 +19,7 @@ class _FakeStore:
 
 def _make_task(*, next_open="20260720", rows=None, store=None):
     repository = MagicMock()
-    repository.get_ytd_return_ranking = AsyncMock(return_value=[{
+    current_rows = [{
         "code": "005930",
         "name": "삼성전자",
         "current_price": 75000,
@@ -27,7 +27,12 @@ def _make_task(*, next_open="20260720", rows=None, store=None):
         "base_date": "20260102",
         "latest_date": "20260717",
         "ytd_return_rate": 50.0,
-    }] if rows is None else rows)
+    }] if rows is None else rows
+
+    async def ranking(*, limit, market, as_of_date=None):
+        return current_rows if market == "KOSPI" and not as_of_date else []
+
+    repository.get_ytd_return_ranking = AsyncMock(side_effect=ranking)
     reporter = MagicMock()
     reporter.send_ytd_ranking_report = AsyncMock(return_value=True)
     mcs = MagicMock()
@@ -49,9 +54,46 @@ async def test_friday_close_sends_weekly_report_once():
     await task._on_market_closed("20260717")
     await task._on_market_closed("20260717")
 
-    repository.get_ytd_return_ranking.assert_awaited_once_with(limit=20)
+    assert repository.get_ytd_return_ranking.await_count == 4
     reporter.send_ytd_ranking_report.assert_awaited_once()
     assert task.get_progress()["last_reported_date"] == "20260717"
+
+
+@pytest.mark.asyncio
+async def test_weekly_report_compares_rank_with_previous_week_within_each_market():
+    task, repository, reporter = _make_task()
+    current = {
+        "KOSPI": [
+            {"code": "A", "market": "KOSPI", "latest_date": "20260717"},
+            {"code": "B", "market": "KOSPI", "latest_date": "20260717"},
+        ],
+        "KOSDAQ": [{"code": "C", "market": "KOSDAQ", "latest_date": "20260717"}],
+    }
+    previous = {
+        "KOSPI": [
+            {"code": "B", "latest_date": "20260710"},
+            {"code": "A", "latest_date": "20260710"},
+        ],
+        "KOSDAQ": [{"code": "D", "latest_date": "20260710"}],
+    }
+
+    async def ranking(*, limit, market, as_of_date=None):
+        assert limit == 10
+        if as_of_date:
+            assert as_of_date == "20260712"
+        return (previous if as_of_date else current)[market]
+
+    repository.get_ytd_return_ranking.side_effect = ranking
+
+    await task._on_market_closed("20260717")
+
+    rows, report_date = reporter.send_ytd_ranking_report.await_args.args
+    assert report_date == "20260717"
+    assert [(row["code"], row["rank_change"]) for row in rows] == [
+        ("A", "↑1"), ("B", "↓1"), ("C", "신규"),
+    ]
+    assert all(row["previous_date"] == "20260710" for row in rows)
+    assert repository.get_ytd_return_ranking.await_count == 4
 
 
 @pytest.mark.asyncio
@@ -123,8 +165,10 @@ async def test_startup_recovers_unsent_last_trading_day_report():
     await task._on_start_hook()
     await asyncio.gather(*task._tasks)
 
-    repository.get_ytd_return_ranking.assert_awaited_once_with(limit=20)
-    reporter.send_ytd_ranking_report.assert_awaited_once_with(rows, "20260716")
+    assert repository.get_ytd_return_ranking.await_count == 4
+    sent_rows, sent_date = reporter.send_ytd_ranking_report.await_args.args
+    assert sent_date == "20260716"
+    assert sent_rows[0]["code"] == rows[0]["code"]
     assert task.get_progress()["last_reported_date"] == "20260716"
 
 
@@ -159,7 +203,7 @@ async def test_startup_recovery_skips_already_reported_week():
 
     await task._recover_missed_report()
 
-    repository.get_ytd_return_ranking.assert_awaited_once_with(limit=20)
+    assert repository.get_ytd_return_ranking.await_count == 2
     reporter.send_ytd_ranking_report.assert_not_awaited()
 
 

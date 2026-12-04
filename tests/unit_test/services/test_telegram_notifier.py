@@ -693,6 +693,27 @@ async def test_send_ytd_ranking_report(telegram_reporter):
 
 
 @pytest.mark.asyncio
+async def test_ytd_report_separates_markets_and_shows_weekly_rank_moves(telegram_reporter):
+    telegram_reporter._send_message = AsyncMock(return_value=True)
+    rows = [
+        {"code": "A", "name": "코스피주", "market": "KOSPI", "current_price": 1000,
+         "ytd_return_rate": 80, "base_date": "20260102", "latest_date": "20260717",
+         "previous_date": "20260710", "rank_change": "↑2"},
+        {"code": "B", "name": "코스닥주", "market": "KOSDAQ", "current_price": 2000,
+         "ytd_return_rate": 60, "base_date": "20260102", "latest_date": "20260717",
+         "previous_date": "20260710", "rank_change": "신규"},
+    ]
+
+    await telegram_reporter.send_ytd_ranking_report(rows, "20260717")
+
+    message = telegram_reporter._send_message.await_args.args[0]
+    assert "전주 TOP10 기준: 20260710" in message
+    assert message.index("KOSPI TOP10") < message.index("코스피주")
+    assert message.index("KOSDAQ TOP10") < message.index("코스닥주")
+    assert "↑2" in message and "신규" in message
+
+
+@pytest.mark.asyncio
 async def test_send_period_investor_ranking_report(telegram_reporter):
     telegram_reporter._send_message = AsyncMock(return_value=True)
 

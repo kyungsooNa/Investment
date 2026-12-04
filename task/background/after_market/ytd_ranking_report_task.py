@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 from task.background.after_market.after_market_task_base import AfterMarketTask
@@ -12,7 +12,8 @@ class YtdRankingReportTask(AfterMarketTask):
     """다음 개장일이 다음 주인 거래일에만 YTD 주간 리포트를 전송한다."""
 
     _STATE_KEY = "ytd_ranking_report_last_sent"
-    REPORT_LIMIT = 20
+    REPORT_LIMIT = 10
+    MARKETS = ("KOSPI", "KOSDAQ")
 
     def __init__(
         self,
@@ -114,13 +115,61 @@ class YtdRankingReportTask(AfterMarketTask):
             self._progress["last_result_count"] = len(rows)
             return True
 
+    async def _load_current_rows(self) -> list[dict]:
+        rows = []
+        for market in self.MARKETS:
+            market_rows = await self._stock_repository.get_ytd_return_ranking(
+                limit=self.REPORT_LIMIT, market=market,
+            )
+            rows.extend({**row, "market": market} for row in market_rows)
+        return rows
+
+    async def _add_previous_rank_changes(self, rows: list[dict], report_date: str) -> None:
+        report_day = datetime.strptime(report_date, "%Y%m%d")
+        previous_cutoff = report_day - timedelta(days=report_day.weekday() + 1)
+        if previous_cutoff.year != report_day.year:
+            for row in rows:
+                row["rank_change"] = "-"
+            return
+
+        previous_by_market = {}
+        previous_date = None
+        for market in self.MARKETS:
+            previous_rows = await self._stock_repository.get_ytd_return_ranking(
+                limit=self.REPORT_LIMIT,
+                market=market,
+                as_of_date=previous_cutoff.strftime("%Y%m%d"),
+            )
+            previous_by_market[market] = {
+                row["code"]: rank for rank, row in enumerate(previous_rows, 1)
+            }
+            if previous_rows and previous_date is None:
+                previous_date = previous_rows[0].get("latest_date")
+
+        for market in self.MARKETS:
+            market_rows = [row for row in rows if row["market"] == market]
+            for rank, row in enumerate(market_rows, 1):
+                prior_rank = previous_by_market[market].get(row["code"])
+                if not previous_date:
+                    change = "-"
+                elif not previous_by_market[market]:
+                    change = "-"
+                elif prior_rank is None:
+                    change = "신규"
+                elif prior_rank > rank:
+                    change = f"↑{prior_rank - rank}"
+                elif prior_rank < rank:
+                    change = f"↓{rank - prior_rank}"
+                else:
+                    change = "="
+                row["rank_change"] = change
+                row["previous_date"] = previous_date
+
     async def _recover_missed_report(self) -> None:
         """최신 저장 스냅샷이 미전송 주 마지막 거래일이면 리포트를 복구한다."""
         self._progress["running"] = True
         try:
-            rows = await self._stock_repository.get_ytd_return_ranking(
-                limit=self.REPORT_LIMIT,
-            )
+            rows = await self._load_current_rows()
             if not rows:
                 return
 
@@ -131,6 +180,7 @@ class YtdRankingReportTask(AfterMarketTask):
                 return
 
             self._logger.info(f"YTD 주간 리포트 미전송분 복구: {report_date}")
+            await self._add_previous_rank_changes(rows, report_date)
             await self._send_report(rows, report_date)
         except Exception as exc:
             self._logger.error(f"YTD 주간 리포트 미전송분 복구 실패: {exc}", exc_info=True)
@@ -150,11 +200,12 @@ class YtdRankingReportTask(AfterMarketTask):
 
         self._progress["running"] = True
         try:
-            rows = await self._stock_repository.get_ytd_return_ranking(limit=self.REPORT_LIMIT)
+            rows = await self._load_current_rows()
             if not rows:
                 self._logger.warning("YTD 주간 리포트: 비교 데이터 없음 — 전송 보류")
                 return
 
+            await self._add_previous_rank_changes(rows, latest_trading_date)
             await self._send_report(rows, latest_trading_date)
         except Exception as exc:
             self._logger.error(f"YTD 주간 리포트 전송 실패: {exc}", exc_info=True)
