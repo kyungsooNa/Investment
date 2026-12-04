@@ -722,12 +722,17 @@ class ProgramTradingStreamService:
         }
 
     async def send_db_persistence_report(self, trading_date: str) -> bool:
-        """장마감 후 구독 종목의 1분 단위 DB 저장 여부를 텔레그램으로 전송한다."""
+        """장마감 후 DB 저장을 점검하고 실제 미저장 분봉이 있을 때만 전송한다."""
         codes = self._get_subscribed_program_codes()
         if not codes:
             return False
         await self._flush_write_buffer()
         status = self.build_db_minute_persistence_status(codes, trading_date)
+        if not any(
+            item["unsaved_received_minute_count"] > 0
+            for item in status["codes"].values()
+        ):
+            return True
         message = self._format_db_persistence_report(status)
         return await self._send_telegram_message(message)
 
@@ -763,8 +768,8 @@ class ProgramTradingStreamService:
         async def _on_market_closed(latest_trading_date: str) -> None:
             if self._last_db_check_report_date == latest_trading_date:
                 return
-            sent = await self.send_db_persistence_report(latest_trading_date)
-            if sent:
+            checked = await self.send_db_persistence_report(latest_trading_date)
+            if checked:
                 self._last_db_check_report_date = latest_trading_date
 
         if self._after_market_runner is None:

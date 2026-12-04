@@ -790,7 +790,7 @@ def test_build_db_minute_persistence_status_uses_special_market_session(manager)
 
 @pytest.mark.asyncio
 async def test_send_db_persistence_report_sends_summary(manager):
-    """장마감 DB 저장 점검 결과를 텔레그램으로 전송한다."""
+    """수신 분봉이 DB에 저장되지 않았을 때만 점검 결과를 전송한다."""
     clock = MarketClock(market_open_time="09:00", market_close_time="09:00")
     mock_ssr = MagicMock()
     mock_ssr.get_desired.return_value = {"005930"}
@@ -805,12 +805,7 @@ async def test_send_db_persistence_report_sends_summary(manager):
         market_clock=clock,
         stock_code_repository=mock_stock_repo,
     )
-    day = clock.market_timezone.localize(datetime(2026, 5, 19, 9, 0, 0))
-    with manager._get_connection() as conn:
-        conn.execute(
-            "INSERT INTO pt_history (code, created_at) VALUES (?, ?)",
-            ("005930", day.timestamp()),
-        )
+    manager._pt_history["005930"] = [{"주식체결시간": "090000"}]
 
     sent = await manager.send_db_persistence_report("20260519")
 
@@ -819,7 +814,30 @@ async def test_send_db_persistence_report_sends_summary(manager):
     message = mock_reporter._send_message.call_args[0][0]
     assert "프로그램매매 DB 저장 점검" in message
     assert "삼성전자" in message
-    assert "OK" in message
+    assert "DB 미저장 1분" in message
+
+
+@pytest.mark.asyncio
+async def test_send_db_persistence_report_skips_no_tick_only(manager):
+    """수신 공백만 있으면 전송하지 않고 해당 날짜의 점검을 완료한다."""
+    clock = MarketClock(market_open_time="09:00", market_close_time="09:02")
+    stock_repo = MagicMock()
+    stock_repo.get_desired.return_value = {"005930"}
+    reporter = MagicMock()
+    reporter._send_message = AsyncMock(return_value=True)
+    manager.wire_streaming_stock_repo(stock_repo)
+    manager.wire_alert_dependencies(telegram_reporter=reporter, market_clock=clock)
+    day = clock.market_timezone.localize(datetime(2026, 5, 19, 9, 0))
+    with manager._get_connection() as conn:
+        conn.execute(
+            "INSERT INTO pt_history (code, trade_time, created_at) VALUES (?, ?, ?)",
+            ("005930", "090000", day.timestamp()),
+        )
+
+    checked = await manager.send_db_persistence_report("20260519")
+
+    assert checked is True
+    reporter._send_message.assert_not_awaited()
 
 
 def test_format_db_persistence_report_explains_no_tick_cause(manager):
