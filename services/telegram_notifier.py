@@ -562,7 +562,7 @@ class TelegramReporter:
         self,
         ranking_data: List[Dict],
         report_date: str,
-        limit: int = 20,
+        limit: int = 10,
     ) -> bool:
         """주 마지막 거래일 기준 YTD 상승률 상위 종목을 전송한다."""
         if not ranking_data:
@@ -574,20 +574,33 @@ class TelegramReporter:
         lines = [
             f"📈 <b>주간 YTD 상승률 랭킹 ({report_date})</b>",
             f"기준: {base_date} → {latest_date}",
-            "<pre>",
-            "순 종목         현재가       YTD",
-            "-" * 34,
         ]
-        for rank, item in enumerate(ranking_data[:limit], 1):
-            name = html.escape(str(item.get("name") or item.get("code") or "-"), quote=False)
-            name = name[:8]
-            try:
-                price = f"{int(item.get('current_price') or 0):,}"
-            except (TypeError, ValueError):
-                price = "-"
-            rate = self._format_signed_pct(item.get("ytd_return_rate"), digits=2)
-            lines.append(f"{rank:<2} {name:<8} {price:>10} {rate:>9}")
-        lines.append("</pre>")
+        previous_date = first.get("previous_date")
+        lines.append(
+            f"전주 TOP10 기준: {html.escape(str(previous_date), quote=False)}"
+            if previous_date else "전주 비교: 자료 없음"
+        )
+        markets = ("KOSPI", "KOSDAQ") if any(item.get("market") for item in ranking_data) else ("전체",)
+        for market in markets:
+            market_rows = [
+                item for item in ranking_data
+                if item.get("market", "전체") == market
+            ][:limit]
+            if not market_rows:
+                continue
+            lines.extend([f"\n<b>{market} TOP10</b>", "<pre>",
+                          "순 종목         현재가       YTD  변동", "-" * 40])
+            for rank, item in enumerate(market_rows, 1):
+                name = html.escape(str(item.get("name") or item.get("code") or "-"), quote=False)
+                name = name[:8]
+                try:
+                    price = f"{int(item.get('current_price') or 0):,}"
+                except (TypeError, ValueError):
+                    price = "-"
+                rate = self._format_signed_pct(item.get("ytd_return_rate"), digits=2)
+                change = html.escape(str(item.get("rank_change") or "-"), quote=False)
+                lines.append(f"{rank:<2} {name:<8} {price:>10} {rate:>9} {change:>3}")
+            lines.append("</pre>")
         return await self._send_message("\n".join(lines))
 
     @staticmethod
