@@ -1872,6 +1872,10 @@ async def _run(args: argparse.Namespace) -> None:
     else:
         print(rendered)
 
+    stock_repository = _get_stock_repository(sqs)
+    if stock_repository is not None:
+        await stock_repository.close()
+
 
 def main() -> None:
     args = _parse_args()

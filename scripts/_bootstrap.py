@@ -16,6 +16,7 @@ from core.market_clock import MarketClock
 from core.cache.cache_store import CacheStore
 from core.performance_profiler import PerformanceProfiler
 from repositories.stock_code_repository import StockCodeRepository
+from repositories.stock_repository import StockRepository
 from services.market_calendar_service import MarketCalendarService
 from services.market_data_service import MarketDataService
 from services.indicator_service import IndicatorService
@@ -59,6 +60,7 @@ async def bootstrap_pp_strategy(
         logger=logger,
     )
     stock_code_repository = StockCodeRepository(logger=logger)
+    stock_repository = StockRepository(logger=logger)
     mcs = MarketCalendarService(market_clock, logger)
 
     env = KoreaInvestApiEnv(config_dict, logger)
@@ -86,6 +88,7 @@ async def bootstrap_pp_strategy(
 
     market_data_service = MarketDataService(
         broker_api_wrapper=broker,
+        stock_repository=stock_repository,
         env=env,
         logger=logger,
         market_clock=market_clock,
