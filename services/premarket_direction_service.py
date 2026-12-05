@@ -289,6 +289,17 @@ def summarize_policy_track(history: Dict[str, dict], code: str, *, body: bool,
             else summarize_track(eligible, code, window))
 
 
+def summarize_reference_body_track(history: Dict[str, dict], code: str,
+                                   window: Optional[int] = TRACK_WINDOW) -> Dict[str, int]:
+    """현재 기준에서 신호로 채택하지 않은 양음봉 예측의 참고 성적."""
+    eligible = {
+        day: {code: record[code]} for day, record in history.items()
+        if code in record and record[code].get("signal_policy_version") == SIGNAL_POLICY_VERSION
+        and record[code].get("body_signal") is not True
+    }
+    return summarize_body_track(eligible, code, window)
+
+
 def _describe_error(exc: Exception) -> str:
     """httpx.ReadTimeout 처럼 메시지가 빈 예외는 타입 이름이라도 남긴다."""
     return str(exc) or type(exc).__name__
@@ -633,6 +644,7 @@ class PremarketDirectionService:
                     "body_signal": body_signal,
                     "body_track": summarize_policy_track(history, code, body=True),
                     "body_total": summarize_policy_track(history, code, body=True, window=None),
+                    "body_reference_total": summarize_reference_body_track(history, code, window=None),
                     "score": {"hits": int(direction_hit and direction_signal) + int(body_hit and body_signal),
                               "total": int(direction_signal) + int(body_signal)},
                 })
@@ -649,14 +661,17 @@ class PremarketDirectionService:
         body_hits = sum(t["body_hit"] for t in body_targets)
         reference_bodies = [t for t in result["targets"]
                             if "body_probability" in t and not t.get("body_signal")]
-        hits = direction_hits + body_hits
-        total = len(direction_targets) + len(body_targets)
-        lines = [f"🎯 신호 {hits}/{total} 적중 (전일 대비 {direction_hits}/{len(direction_targets)} · "
-                 f"양음봉 {body_hits}/{len(body_targets)})"]
+        reference_hits = sum(t["body_hit"] for t in reference_bodies)
+        summary = f"전일 대비 {direction_hits}/{len(direction_targets)} 적중"
+        if body_targets:
+            summary += f" · 양음봉 신호 {body_hits}/{len(body_targets)} 적중"
+        if reference_bodies:
+            summary += f" · 양음봉 참고 {reference_hits}/{len(reference_bodies)}"
+        lines = [f"🎯 {summary}"]
         for t in result["targets"]:
             # 웹 알림은 '✅ 적중'/'❌ 실패' 로 시작하는 줄에 색을 입힌다.
             mark = ("✅ 적중" if t["direction_hit"] else "❌ 실패") if t["direction_signal"] else "➖ 중립"
-            lines.append(f"{mark} | {t['name']} {_arrow(t['probability'])} → {t['actual_change'] * 100:+.2f}%")
+            lines.append(f"{mark} | {t['name']} 전일 대비 {_arrow(t['probability'])} → {t['actual_change'] * 100:+.2f}%")
         for t in body_targets:
             lines.append(
                 f"{'✅ 적중' if t['body_hit'] else '❌ 실패'} | {t['name']} 양음봉 "
@@ -664,22 +679,25 @@ class PremarketDirectionService:
                 f"{_body_name(t['actual_body_change'])}({t['actual_body_change'] * 100:+.2f}%)"
             )
         if reference_bodies:
-            reference_hits = sum(t["body_hit"] for t in reference_bodies)
             lines.append(f"🕯 양음봉 참고 {reference_hits}/{len(reference_bodies)}: " + " · ".join(
                 f"{t['name']} {'✅' if t['body_hit'] else '❌'}" for t in reference_bodies
             ))
-        totals = []
-        for t in result["targets"]:
-            part = f"{t['name']} {t['total']['hits']}/{t['total']['n']}"
-            if t.get("body_total", {}).get("n"):
-                part += f"(양음봉 {t['body_total']['hits']}/{t['body_total']['n']})"
-            totals.append(part)
-        lines.append("📈 누적 신호 적중: " + " · ".join(totals))
+        def cumulative(key: str) -> str:
+            return " · ".join(
+                f"{t['name']} {t[key]['hits']}/{t[key]['n']}"
+                for t in result["targets"] if t.get(key, {}).get("n")
+            )
+
+        lines.append("📈 누적 전일 대비 신호: " + cumulative("total"))
+        if any(t.get("body_total", {}).get("n") for t in result["targets"]):
+            lines.append("📈 누적 양음봉 신호: " + cumulative("body_total"))
+        if any(t.get("body_reference_total", {}).get("n") for t in result["targets"]):
+            lines.append("📈 누적 양음봉 참고: " + cumulative("body_reference_total"))
         lines.append("※ 중립(40~60%)은 집계 제외 · 양음봉은 당일 시가, 전일 대비는 전일 종가 기준")
         await self._notification_service.emit(
             category=NotificationCategory.STRATEGY,
             level=NotificationLevel.INFO,
-            title=f"🎯 장마감 예측 결과 ({result['date']}) — 신호 {hits}/{total} 적중",
+            title=f"🎯 장마감 예측 결과 ({result['date']}) — {summary}",
             message="\n".join(lines),
             metadata={
                 "force_external": True,
@@ -709,7 +727,7 @@ class PremarketDirectionService:
         if previous:
             signals = [t["previous"] for t in previous if _is_confident(t["previous"]["probability"])]
             hits = sum(_is_hit(p["probability"], p["actual_change"]) for p in signals)
-            lines.append(f"\n📋 전 거래일({previous[0]['previous']['date']}) {hits}/{len(signals)} 적중")
+            lines.append(f"\n📋 전 거래일({previous[0]['previous']['date']}) 전일 대비 {hits}/{len(signals)} 적중")
             for t in previous:
                 past = t["previous"]
                 mark = (("✅" if _is_hit(past["probability"], past["actual_change"]) else "❌")
@@ -726,13 +744,13 @@ class PremarketDirectionService:
                 body = t.get("body_track", {"hits": 0, "n": 0})
                 part = f"{t['name']} {t['track']['hits']}/{t['track']['n']}"
                 if body["n"]:
-                    part += f"(양음봉 {body['hits']}/{body['n']})"
+                    part += f"(양음봉 신호 {body['hits']}/{body['n']})"
                 parts.append(part)
             sample_count = min(n for t in tracked
                                for n in (t.get("track", {}).get("n", 0),
                                          t.get("body_track", {}).get("n", 0)) if n)
             note = " · 표본 부족" if sample_count < TRACK_WINDOW else ""
-            lines.append(f"📈 최근 {TRACK_WINDOW}회 적중: " + " · ".join(parts) + note)
+            lines.append(f"📈 최근 {TRACK_WINDOW}회 전일 대비 신호 적중: " + " · ".join(parts) + note)
         else:
             lines.append("📈 적중 기록 쌓는 중")
         lines.append("※ 확률은 모델 추정치. 양음봉(종가>시가)은 하이닉스 우세 구간만 표시")
