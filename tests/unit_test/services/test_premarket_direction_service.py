@@ -462,10 +462,10 @@ async def test_notification_goes_external_with_track_and_previous_result(tmp_pat
     assert message.startswith("📅 오늘 예측 (2026-11-18 종가 대비)\n")
     hynix_change = fetcher.kr[-1]["close"] / fetcher.kr[-2]["close"] - 1
     hynix_hit = hynix_change < 0
-    assert f"📋 전 거래일(2026-11-18) {1 + hynix_hit}/2 적중" in message
+    assert f"📋 전 거래일(2026-11-18) 전일 대비 {1 + hynix_hit}/2 적중" in message
     assert "• 코스피 ▲ 80% → +0.45% ✅" in message
     assert f"• SK하이닉스 ▼ 80% → {hynix_change * 100:+.2f}% {'✅' if hynix_hit else '❌'}" in message
-    assert "📈 최근 20회 적중: 코스피 1/1" in message
+    assert "📈 최근 20회 전일 대비 신호 적중: 코스피 1/1" in message
 
 
 @pytest.mark.asyncio
@@ -493,9 +493,9 @@ async def test_notification_separates_forecast_previous_results_and_sample_sizes
         "• 코스피 ▲ 상승 99% · 상승 우세\n"
         "• 양음봉: 신호 없음 (판단 보류)\n"
         "🌙 밤사이 SOX +14.03%\n"
-        "\n📋 전 거래일(2026-11-23) 1/1 적중\n"
+        "\n📋 전 거래일(2026-11-23) 전일 대비 1/1 적중\n"
         "• 코스피 ▼ 97% → -3.31% ✅\n"
-        "📈 최근 20회 적중: 코스피 1/1(양음봉 1/1) · 표본 부족\n"
+        "📈 최근 20회 전일 대비 신호 적중: 코스피 1/1(양음봉 신호 1/1) · 표본 부족\n"
         "※ 확률은 모델 추정치. 양음봉(종가>시가)은 하이닉스 우세 구간만 표시"
     )
 
@@ -545,7 +545,7 @@ async def test_notification_marks_previous_neutral_direction_without_hit_count()
                      "previous": {"date": "2026-12-03", "probability": 0.46, "actual_change": 0.0317}}],
     })
     message = notifier.emit.await_args.kwargs["message"]
-    assert "📋 전 거래일(2026-12-03) 0/0 적중" in message
+    assert "📋 전 거래일(2026-12-03) 전일 대비 0/0 적중" in message
     assert "• 코스피 ▼ 54% → +3.17% · 중립" in message
 
 
@@ -582,9 +582,48 @@ async def test_close_notification_shows_reference_body_accuracy_when_no_body_sig
     await svc._notify_result({"date": "2026-12-02", "targets": targets})
 
     alert = notifier.emit.await_args.kwargs
-    assert alert["title"] == "🎯 장마감 예측 결과 (2026-12-02) — 신호 3/3 적중"
+    assert alert["title"] == "🎯 장마감 예측 결과 (2026-12-02) — 전일 대비 3/3 적중 · 양음봉 참고 1/3"
+    assert "✅ 적중 | 코스피 전일 대비 ▲ 80% → +1.00%" in alert["message"]
     assert "🕯 양음봉 참고 1/3: 코스피 ❌ · 코스닥 ❌ · SK하이닉스 ✅" in alert["message"]
     assert alert["metadata"]["hits"]["000660"]["body"] is None
+
+
+@pytest.mark.asyncio
+async def test_december_2_close_scores_candles_and_previous_close_independently(tmp_path):
+    path = tmp_path / "history.json"
+    path.write_text(json.dumps({
+        "2026-12-02": {
+            "KOSPI": {"probability": 0.80, "body_probability": 0.53, "body_signal": False,
+                      "actual_change": None, "actual_body_change": None,
+                      "signal_policy_version": SIGNAL_POLICY_VERSION},
+            "KOSDAQ": {"probability": 0.74, "body_probability": 0.58, "body_signal": False,
+                       "actual_change": None, "actual_body_change": None,
+                       "signal_policy_version": SIGNAL_POLICY_VERSION},
+            "000660": {"probability": 0.75, "body_probability": 0.41, "body_signal": False,
+                       "actual_change": None, "actual_body_change": None,
+                       "signal_policy_version": SIGNAL_POLICY_VERSION},
+        },
+    }), encoding="utf-8")
+    prices = {"KOSPI": (102, 101), "KOSDAQ": (103, 100.1), "000660": (103, 102)}
+    fetcher = FakeFetcher(today_open=None)
+    fetcher.fetch_kr_index = AsyncMock(side_effect=lambda code, _: [
+        {"date": "2026-12-01", "open": 100, "close": 100},
+        {"date": "2026-12-02", "open": prices[code][0], "close": prices[code][1]},
+    ])
+    notifier = MagicMock(emit=AsyncMock())
+
+    result = await _service(fetcher, notifier=notifier, history_path=path).report_close("2026-12-02")
+
+    assert [t["direction_hit"] for t in result["targets"]] == [True, True, True]
+    assert [t["body_hit"] for t in result["targets"]] == [False, False, True]
+    assert [t["score"] for t in result["targets"]] == [{"hits": 1, "total": 1}] * 3
+    assert [t["total"]["hits"] for t in result["targets"]] == [1, 1, 1]
+    assert [t["body_reference_total"]["hits"] for t in result["targets"]] == [0, 0, 1]
+    assert [t["body_reference_total"]["n"] for t in result["targets"]] == [1, 1, 1]
+    alert = notifier.emit.await_args.kwargs
+    assert alert["title"] == "🎯 장마감 예측 결과 (2026-12-02) — 전일 대비 3/3 적중 · 양음봉 참고 1/3"
+    assert "📈 누적 전일 대비 신호: 코스피 1/1 · 코스닥 1/1 · SK하이닉스 1/1" in alert["message"]
+    assert "📈 누적 양음봉 참고: 코스피 0/1 · 코스닥 0/1 · SK하이닉스 1/1" in alert["message"]
 
 
 def test_summarize_track_without_window_counts_all_history():
@@ -637,14 +676,16 @@ async def test_report_close_fills_today_actual_and_notifies_hit_and_totals(tmp_p
     kwargs = notifier.emit.await_args.kwargs
     assert kwargs["metadata"]["force_external"] is True
     assert kwargs["metadata"]["event"] == "premarket_direction_result"
-    assert kwargs["title"] == "🎯 장마감 예측 결과 (2026-11-19) — 신호 2/3 적중"
+    assert kwargs["title"] == "🎯 장마감 예측 결과 (2026-11-19) — 전일 대비 1/2 적중 · 양음봉 신호 1/1 적중 · 양음봉 참고 1/1"
     assert kwargs["message"] == (
-        "🎯 신호 2/3 적중 (전일 대비 1/2 · 양음봉 1/1)\n"
-        "✅ 적중 | 코스피 ▼ 77% → -2.00%\n"
-        "❌ 실패 | SK하이닉스 ▲ 70% → -2.00%\n"
+        "🎯 전일 대비 1/2 적중 · 양음봉 신호 1/1 적중 · 양음봉 참고 1/1\n"
+        "✅ 적중 | 코스피 전일 대비 ▼ 77% → -2.00%\n"
+        "❌ 실패 | SK하이닉스 전일 대비 ▲ 70% → -2.00%\n"
         "✅ 적중 | SK하이닉스 양음봉 양봉 80% → 양봉(+1.03%)\n"
         "🕯 양음봉 참고 1/1: 코스피 ✅\n"
-        "📈 누적 신호 적중: 코스피 2/2 · SK하이닉스 0/1(양음봉 1/1)\n"
+        "📈 누적 전일 대비 신호: 코스피 2/2 · SK하이닉스 0/1\n"
+        "📈 누적 양음봉 신호: SK하이닉스 1/1\n"
+        "📈 누적 양음봉 참고: 코스피 1/1\n"
         "※ 중립(40~60%)은 집계 제외 · 양음봉은 당일 시가, 전일 대비는 전일 종가 기준"
     )
 
@@ -667,8 +708,8 @@ async def test_report_close_does_not_count_neutral_direction_as_signal(tmp_path)
     assert kospi["direction_signal"] is False
     assert kospi["score"] == {"hits": 0, "total": 0}
     kwargs = notifier.emit.await_args.kwargs
-    assert kwargs["title"].endswith("신호 0/0 적중")
-    assert "➖ 중립 | 코스피 ▼ 54% → +3.00%" in kwargs["message"]
+    assert kwargs["title"].endswith("전일 대비 0/0 적중")
+    assert "➖ 중립 | 코스피 전일 대비 ▼ 54% → +3.00%" in kwargs["message"]
     assert kwargs["metadata"]["hits"]["KOSPI"]["direction"] is None
 
 
