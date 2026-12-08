@@ -322,17 +322,9 @@ class KoreaInvestOverseasStockApi(KoreaInvestApiTrading):
             "ORD_SVR_DVSN_CD": "0",
             "ORD_DVSN": "00",
         }
-        hashkey = await self._get_hashkey(body)
-        if not hashkey or isinstance(hashkey, ResCommonResponse):
-            return ResCommonResponse(
-                rt_cd=ErrorCode.MISSING_KEY.value,
-                msg1=f"hashkey 계산 실패 - {hashkey}",
-                data=None,
-            )
-
         tr_id = self._trid_provider.overseas_stock_order(is_buy=side_value == "buy")
         self._set_tr_header(tr_id)
-        self._headers.set_hashkey(hashkey)
+        self._headers.set_hashkey(None)
         self._headers.set_gt_uid()
         resp = await self.call_api(
             "POST",
@@ -379,15 +371,8 @@ class KoreaInvestOverseasStockApi(KoreaInvestApiTrading):
             "OVRS_ORD_UNPR": str(limit_price),
             "ORD_SVR_DVSN_CD": "0",
         }
-        hashkey = await self._get_hashkey(body)
-        if not hashkey or isinstance(hashkey, ResCommonResponse):
-            return ResCommonResponse(
-                rt_cd=ErrorCode.MISSING_KEY.value,
-                msg1=f"hashkey 계산 실패 - {hashkey}",
-                data=None,
-            )
         self._set_tr_header(self._trid_provider.overseas_stock_order_rvsecncl())
-        self._headers.set_hashkey(hashkey)
+        self._headers.set_hashkey(None)
         self._headers.set_gt_uid()
         return await self.call_api(
             "POST",
