@@ -45,7 +45,7 @@ def test_campaign_aggregates_results_and_continues_after_strategy_failure(tmp_pa
                 {"side": "BUY", "filled_qty": 2},
                 {"side": "SELL", "filled_qty": 2},
             ],
-            "journal_records": [{"status": "REJECTED", "reason": "market_timing_off"}],
+            "journal_records": [{"status": "REJECTED", "rejected_reason": "market_timing_off"}],
             "portfolio": {"realized_net_pnl": 1234, "positions": {}},
         }
 

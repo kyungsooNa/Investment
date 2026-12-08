@@ -157,7 +157,7 @@ class ValidationCampaignService:
         buys = [row for row in executions if row.get("side") == "BUY" and int(row.get("filled_qty") or 0) > 0]
         sells = [row for row in executions if row.get("side") == "SELL" and int(row.get("filled_qty") or 0) > 0]
         reasons = Counter(
-            str(row.get("reason") or "unknown")
+            str(row.get("rejected_reason") or row.get("reason") or "unknown")
             for row in journal
             if str(row.get("status") or "").upper() == "REJECTED"
         )
