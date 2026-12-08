@@ -119,8 +119,9 @@ async def test_get_overseas_dailyprice_defaults_bymd_when_date_omitted(overseas_
 
 
 @pytest.mark.asyncio
-async def test_place_overseas_limit_order_uses_overseas_body_and_hashkey(overseas_api):
-    overseas_api._get_hashkey = AsyncMock(return_value="HASH")
+async def test_place_overseas_limit_order_uses_overseas_body_without_hashkey(overseas_api):
+    overseas_api._get_hashkey = AsyncMock()
+    overseas_api._headers.set_hashkey("STALE")
 
     await overseas_api.place_overseas_limit_order(
         symbol="AAPL",
@@ -130,8 +131,8 @@ async def test_place_overseas_limit_order_uses_overseas_body_and_hashkey(oversea
         limit_price="150.25",
     )
 
-    overseas_api._get_hashkey.assert_awaited_once()
-    body = overseas_api._get_hashkey.await_args.args[0]
+    overseas_api._get_hashkey.assert_not_awaited()
+    body = overseas_api.call_api.await_args.kwargs["data"]
     assert body == {
         "CANO": "12345678",
         "ACNT_PRDT_CD": "01",
@@ -145,6 +146,7 @@ async def test_place_overseas_limit_order_uses_overseas_body_and_hashkey(oversea
     assert overseas_api.call_api.await_args.args[1] == EndpointKey.OVERSEAS_STOCK_ORDER
     assert overseas_api.call_api.await_args.kwargs["data"] == body
     assert overseas_api._headers.build()["tr_id"] == "VTTT1002U"
+    assert "hashkey" not in overseas_api._headers.build()
 
 
 @pytest.mark.asyncio
@@ -285,13 +287,14 @@ async def test_place_order_invalid_qty(overseas_api):
 
 
 @pytest.mark.asyncio
-async def test_place_order_hashkey_failure(overseas_api):
+async def test_place_order_does_not_depend_on_hashkey_endpoint(overseas_api):
     overseas_api._get_hashkey = AsyncMock(return_value=None)
     resp = await overseas_api.place_overseas_limit_order(
         symbol="AAPL", exchange=OverseasExchange.NASD, side="buy", qty=1, limit_price="10"
     )
-    assert resp.rt_cd == ErrorCode.MISSING_KEY.value
-    overseas_api.call_api.assert_not_awaited()
+    assert resp.rt_cd == ErrorCode.SUCCESS.value
+    overseas_api._get_hashkey.assert_not_awaited()
+    overseas_api.call_api.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -325,7 +328,8 @@ async def test_place_order_builds_report_with_order_no(overseas_api):
 
 @pytest.mark.asyncio
 async def test_cancel_overseas_order_success(overseas_api):
-    overseas_api._get_hashkey = AsyncMock(return_value="HASH")
+    overseas_api._get_hashkey = AsyncMock()
+    overseas_api._headers.set_hashkey("STALE")
     await overseas_api.cancel_overseas_order(
         symbol="AAPL",
         exchange=OverseasExchange.NASD,
@@ -337,10 +341,12 @@ async def test_cancel_overseas_order_success(overseas_api):
     body = overseas_api.call_api.await_args.kwargs["data"]
     assert body["ORGN_ODNO"] == "0001234"
     assert body["RVSE_CNCL_DVSN_CD"] == "02"
+    overseas_api._get_hashkey.assert_not_awaited()
+    assert "hashkey" not in overseas_api._headers.build()
 
 
 @pytest.mark.asyncio
-async def test_cancel_overseas_order_hashkey_failure(overseas_api):
+async def test_cancel_overseas_order_does_not_depend_on_hashkey_endpoint(overseas_api):
     overseas_api._get_hashkey = AsyncMock(return_value=None)
     resp = await overseas_api.cancel_overseas_order(
         symbol="AAPL",
@@ -349,5 +355,6 @@ async def test_cancel_overseas_order_hashkey_failure(overseas_api):
         qty=1,
         limit_price="150.0",
     )
-    assert resp.rt_cd == ErrorCode.MISSING_KEY.value
-    overseas_api.call_api.assert_not_awaited()
+    assert resp.rt_cd == ErrorCode.SUCCESS.value
+    overseas_api._get_hashkey.assert_not_awaited()
+    overseas_api.call_api.assert_awaited_once()
