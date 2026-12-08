@@ -209,6 +209,15 @@ def _shift_date(yyyymmdd: str, days: int) -> str:
     return (datetime.strptime(yyyymmdd, "%Y%m%d") + timedelta(days=days)).strftime("%Y%m%d")
 
 
+def _same_order_no(left: Any, right: Any) -> bool:
+    left, right = str(left or "").strip(), str(right or "").strip()
+    if not left or not right:
+        return False
+    if left.isdecimal() and right.isdecimal():
+        return left.lstrip("0") == right.lstrip("0")
+    return left == right
+
+
 async def _wait_fill(
     broker, *, symbol: str, exchange: OverseasExchange, order_no: str, trade_date: str,
     poll_attempts: int, poll_interval: float, sleep, out,
@@ -226,7 +235,7 @@ async def _wait_fill(
             data = getattr(resp, "data", None)
             rows = data.get("output") if isinstance(data, dict) else data
             mine = [r for r in (rows or []) if isinstance(r, dict)
-                    and str(r.get("odno") or r.get("ODNO") or "").strip() == order_no]
+                    and _same_order_no(r.get("odno") or r.get("ODNO"), order_no)]
             qty = sum(int(float(_first(r, _FILLED_QTY_KEYS) or 0)) for r in mine)
             if mine:
                 out(f"  [조회 {attempt}] 체결내역 원본(주문 {order_no}):\n{_dump(mine)}")
