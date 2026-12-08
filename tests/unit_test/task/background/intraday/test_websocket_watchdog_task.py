@@ -201,6 +201,23 @@ async def test_restore_only_manual_pt_when_persisted_sources_are_available(watch
 
 
 @pytest.mark.asyncio
+async def test_restore_skips_capture_paused_manual_pt(watchdog_task):
+    svc = watchdog_task
+    svc.mcs.is_market_open_now = AsyncMock(return_value=True)
+    svc._streaming_stock_repo.get_desired.return_value = {"000001", "000002"}
+    svc._streaming_stock_repo.get_pt_subscription_sources.return_value = {
+        "000001": "manual", "000002": "manual",
+    }
+    svc._streaming_stock_repo.get_capture_paused_manual_pt.return_value = {"000002"}
+
+    with patch("task.background.intraday.websocket_watchdog_task.asyncio.sleep", new_callable=AsyncMock):
+        await svc._restore_all_subscriptions()
+
+    assert [c.args[0] for c in svc._streaming_service.subscribe_program_trading.await_args_list] == ["000001"]
+    assert "000002" not in svc._capacity_pending_pt_codes
+
+
+@pytest.mark.asyncio
 async def test_restore_reduces_pt_codes_to_preserve_requested_price_slots(
     watchdog_task,
     mock_price_subscription_service,
