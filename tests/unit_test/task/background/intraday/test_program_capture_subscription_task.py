@@ -97,6 +97,55 @@ async def test_open_tick_syncs_candidates_low_priority_pt_and_persists():
 
 
 @pytest.mark.asyncio
+async def test_capture_yields_four_manual_pt_slots_and_restores_after_close():
+    repo = MagicMock()
+    manual = {f"{code:06d}" for code in range(1, 7)}
+    active = set(manual)
+    repo.get_desired.return_value = manual
+    repo.get_pt_subscription_sources.return_value = {code: "manual" for code in manual}
+    repo.get_active.side_effect = lambda stream_type: set(active)
+    repo.mark_inactive = AsyncMock(side_effect=lambda code, stream_type: active.discard(code))
+    repo.mark_active = AsyncMock(side_effect=lambda code, stream_type: active.add(code))
+    paused = set()
+    repo.get_capture_paused_manual_pt.side_effect = lambda: set(paused)
+    repo.set_capture_paused_manual_pt.side_effect = lambda codes: (paused.clear(), paused.update(codes))
+    streaming = MagicMock()
+    streaming.unsubscribe_program_trading = AsyncMock(return_value=True)
+    streaming.subscribe_program_trading = AsyncMock(return_value=True)
+    streaming.wait_program_trading_ack = AsyncMock(return_value=True)
+    clock = _clock()
+    task, policy = _make_task(
+        streaming_stock_repo=repo, streaming_service=streaming, market_clock=clock,
+    )
+
+    await task._tick()
+
+    assert [c.args[0] for c in streaming.unsubscribe_program_trading.await_args_list] == [
+        "000003", "000004", "000005", "000006"
+    ]
+    repo.unmark_desired.assert_not_called()
+    assert active == {"000001", "000002"}
+    repo.set_capture_paused_manual_pt.assert_called_with(
+        {"000003", "000004", "000005", "000006"}
+    )
+
+    # 재연결이 양보한 PT를 다시 등록해도 같은 순환 구간의 다음 tick에서 회수한다.
+    active.add("000003")
+    await task._tick()
+    assert [c.args[0] for c in streaming.unsubscribe_program_trading.await_args_list].count("000003") == 2
+    assert active == {"000001", "000002"}
+
+    clock.get_current_kst_time.return_value = datetime(2026, 7, 3, 15, 20)
+    await task._tick()
+
+    assert [c.args[0] for c in streaming.subscribe_program_trading.await_args_list] == [
+        "000003", "000004", "000005", "000006"
+    ]
+    assert active == manual
+    repo.set_capture_paused_manual_pt.assert_called_with(set())
+
+
+@pytest.mark.asyncio
 async def test_same_day_second_tick_does_not_resync():
     task, policy = _make_task()
 

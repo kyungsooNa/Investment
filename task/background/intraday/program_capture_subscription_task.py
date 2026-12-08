@@ -36,12 +36,17 @@ class ProgramCaptureSubscriptionTask(SchedulableTask):
     CHECK_INTERVAL_SEC = 60
     ROTATION_INTERVAL_MINUTES = 30
     MAX_CODES = 10  # 캡처용 상한 (트레이딩 슬롯 여유 보존)
+    MANUAL_PT_RETAIN_CODES = 2
+    MANUAL_PT_YIELD_MAX_CODES = 4
+    CAPTURE_END_HOUR = 15
+    CAPTURE_END_MINUTE = 20
 
     def __init__(
         self,
         *,
         subscription_policy,
         streaming_stock_repo=None,
+        streaming_service=None,
         universe_service=None,
         virtual_trade_service=None,
         stock_query_service=None,
@@ -55,6 +60,7 @@ class ProgramCaptureSubscriptionTask(SchedulableTask):
     ) -> None:
         self._policy = subscription_policy
         self._streaming_stock_repo = streaming_stock_repo
+        self._streaming_service = streaming_service
         self._universe_service = universe_service
         self._virtual_trade_service = virtual_trade_service
         self._stock_query_service = stock_query_service
@@ -175,17 +181,25 @@ class ProgramCaptureSubscriptionTask(SchedulableTask):
             await self._prune_orphan_pt_desired(stored)
             self._adopted = True
 
-        if await self._is_market_open_now():
+        now = self._market_clock.get_current_kst_time()
+        capture_open = (
+            await self._is_market_open_now()
+            and (now.hour, now.minute) < (self.CAPTURE_END_HOUR, self.CAPTURE_END_MINUTE)
+        )
+        if capture_open:
             today = self._market_clock.get_current_kst_date_str()
-            now = self._market_clock.get_current_kst_time()
             rotation_window = self._rotation_window_key(today, now)
             if self._synced_window == rotation_window:
+                if self._candidate_count:
+                    await self._yield_manual_pt_slots()
                 self._observe_price_subscribed(today)
                 return
             codes = await self._resolve_target_codes()
             self._candidate_count = len(codes)
             self._last_candidates = list(codes)
             self._observe_price_subscribed(today)
+            if codes:
+                await self._yield_manual_pt_slots()
             batch_limit = self._get_available_batch_limit()
             codes = self._select_rotation_batch(codes, now, max_codes=batch_limit)
             pt_codes = [code for code in codes if not self._is_preferred_stock_code(code)]
@@ -210,7 +224,7 @@ class ProgramCaptureSubscriptionTask(SchedulableTask):
                 f"PT {len(pt_codes)}종목, PRICE {len(price_codes)}종목, "
                 f"전체 후보 {self._candidate_count}종목"
             )
-        elif self._synced_codes:
+        elif self._synced_codes or self._get_paused_manual_pt():
             await self._policy.sync_subscriptions(
                 [], self.CATEGORY_KEY,
                 SubscriptionPriority.LOW, StreamingType.PROGRAM_TRADING,
@@ -227,7 +241,64 @@ class ProgramCaptureSubscriptionTask(SchedulableTask):
             self._candidate_count = 0
             self._save_codes([])
             self._save_codes([], self._price_state_key)
-            self._logger.info(f"{self.task_name}: 장외 — 캡처 후보 순환 구독 해지")
+            await self._restore_manual_pt_slots()
+            self._logger.info(f"{self.task_name}: 캡처 종료 — 후보 순환 구독 해지")
+
+    def _get_paused_manual_pt(self) -> set[str]:
+        getter = getattr(self._streaming_stock_repo, "get_capture_paused_manual_pt", None)
+        paused = getter() if callable(getter) else set()
+        return paused if isinstance(paused, set) else set()
+
+    async def _yield_manual_pt_slots(self) -> None:
+        if self._streaming_stock_repo is None or self._streaming_service is None:
+            return
+        desired = self._streaming_stock_repo.get_desired(StreamingType.PROGRAM_TRADING)
+        sources = self._streaming_stock_repo.get_pt_subscription_sources()
+        manual = sorted(code for code in desired if sources.get(code) == "manual")
+        targets = set(manual[
+            self.MANUAL_PT_RETAIN_CODES:
+            self.MANUAL_PT_RETAIN_CODES + self.MANUAL_PT_YIELD_MAX_CODES
+        ])
+        paused = self._get_paused_manual_pt() & targets
+        active = self._streaming_stock_repo.get_active(StreamingType.PROGRAM_TRADING)
+        for code in sorted(targets):
+            if code in paused and code not in active:
+                continue
+            newly_paused = code not in paused
+            paused.add(code)
+            self._streaming_stock_repo.set_capture_paused_manual_pt(paused)
+            if code in active:
+                try:
+                    if not await self._streaming_service.unsubscribe_program_trading(code):
+                        if newly_paused:
+                            paused.discard(code)
+                            self._streaming_stock_repo.set_capture_paused_manual_pt(paused)
+                        continue
+                    await self._streaming_stock_repo.mark_inactive(code, StreamingType.PROGRAM_TRADING)
+                except Exception as exc:
+                    self._logger.warning(f"{self.task_name}: 수동 PT 양보 실패 {code} — {exc}")
+                    if newly_paused:
+                        paused.discard(code)
+                        self._streaming_stock_repo.set_capture_paused_manual_pt(paused)
+                    continue
+
+    async def _restore_manual_pt_slots(self) -> None:
+        if self._streaming_stock_repo is None:
+            return
+        paused = self._get_paused_manual_pt()
+        # 장 마감 후에는 다음 개장 시 워치독이 desired 목록에서 복원한다.
+        if not await self._is_market_open_now() or self._streaming_service is None:
+            self._streaming_stock_repo.set_capture_paused_manual_pt(set())
+            return
+        desired = self._streaming_stock_repo.get_desired(StreamingType.PROGRAM_TRADING)
+        for code in sorted(paused & desired):
+            try:
+                sent = await self._streaming_service.subscribe_program_trading(code)
+                if sent and await self._streaming_service.wait_program_trading_ack(code):
+                    await self._streaming_stock_repo.mark_active(code, StreamingType.PROGRAM_TRADING)
+            except Exception as exc:
+                self._logger.warning(f"{self.task_name}: 수동 PT 복원 실패 {code} — {exc}")
+        self._streaming_stock_repo.set_capture_paused_manual_pt(set())
 
     def _observe_price_subscribed(self, today: str) -> None:
         """캡처 후보 중 PRICE 구독이 실제로 활성인 종목을 당일 누적 기록한다.

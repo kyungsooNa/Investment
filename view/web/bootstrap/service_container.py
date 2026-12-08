@@ -806,7 +806,7 @@ class ServiceContainer:
                 )
                 ctx.program_capture_subscription_task = ProgramCaptureSubscriptionTask(
                     subscription_policy=ctx.price_subscription_service,
-                    streaming_stock_repo=ctx.streaming_stock_repo,
+                    streaming_stock_repo=ctx.streaming_stock_repo, streaming_service=ctx.streaming_service,
                     universe_service=ctx.oneil_universe_service,
                     virtual_trade_service=ctx.virtual_trade_service,
                     stock_query_service=ctx.stock_query_service,
