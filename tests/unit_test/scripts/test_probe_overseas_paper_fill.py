@@ -68,6 +68,24 @@ async def test_buy_and_sell_both_fill():
 
 
 @pytest.mark.asyncio
+async def test_numeric_order_number_matches_without_leading_zeroes():
+    """주문 응답 ODNO의 앞자리 0은 체결내역에서 생략될 수 있다."""
+    broker = _broker(
+        order_responses=[_order("buy", "00039644"), _order("sell", "00039645")],
+        ccnl_responses=[
+            _ccnl({"odno": "39644", "ft_ccld_qty": "1", "ft_ccld_unpr3": "200.5"}),
+            _ccnl({"odno": "39645", "ft_ccld_qty": "1", "ft_ccld_unpr3": "199.8"}),
+        ],
+    )
+
+    code, _ = await _run(broker)
+
+    assert code == 0
+    assert broker.place_overseas_limit_order.await_count == 2
+    broker.cancel_overseas_order.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_unfilled_buy_is_cancelled_and_no_sell_is_sent():
     broker = _broker(ccnl_responses=[_ccnl(), _ccnl(), _ccnl()])
 
