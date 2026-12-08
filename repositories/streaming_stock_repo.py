@@ -63,6 +63,7 @@ class StreamingStockRepo:
         self._pending_lock = threading.Lock()
         self._pt_sources: Dict[str, str] = {}
         self._pt_capacity_pending: Set[str] = set()
+        self._capture_paused_manual_pt: Set[str] = set()
 
     # ── 초기화 / 영속성 ──────────────────────────────────────────────
 
@@ -229,6 +230,7 @@ class StreamingStockRepo:
             self._desired[stream_type].discard(code)
             if stream_type == StreamingType.PROGRAM_TRADING:
                 self._pt_sources.pop(code, None)
+                self._capture_paused_manual_pt.discard(code)
         if stream_type == StreamingType.PROGRAM_TRADING:
             self._persist_pt_desired(code, add=False)
 
@@ -288,6 +290,13 @@ class StreamingStockRepo:
     def get_pt_subscription_sources(self) -> Dict[str, str]:
         """PROGRAM_TRADING desired 종목별 등록 출처를 반환한다."""
         return dict(self._pt_sources)
+
+    def set_capture_paused_manual_pt(self, codes: Iterable[str]) -> None:
+        """캡처 시간에만 양보한 수동 PT 구독을 기록한다. desired/DB는 유지한다."""
+        self._capture_paused_manual_pt = self._normalize_codes(codes)
+
+    def get_capture_paused_manual_pt(self) -> Set[str]:
+        return set(self._capture_paused_manual_pt)
 
     def set_pt_capacity_pending(self, codes: Iterable[str]) -> None:
         """WebSocket 슬롯 한도로 활성 복원에서 제외된 PT 종목을 기록한다."""
