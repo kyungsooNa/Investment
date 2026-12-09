@@ -1287,12 +1287,15 @@ def test_intraday_strategies_share_a_single_polling_task(patched_service_contain
 
     task = ctx.overseas_intraday_task
     assert task is not None
-    assert len(task._strategies) == 8
-    # 7개 운영 전략은 주문 서비스를 공유하고 RSI2 관찰 경로는 독립된 저널 출처를 쓴다.
-    assert len({id(s._orders) for s in task._strategies[:-1]}) == 1
-    assert task._strategies[-1]._orders is not task._strategies[-2]._orders
-    assert task._strategies[-1]._orders._broker is None
-    assert task._strategies[-1]._orders._ledger is None
+    assert len(task._strategies) == 9
+    # 7개 운영 전략은 주문 서비스를 공유하고 VBO·RSI2 비교 경로는 각각 독립 Paper 서비스다.
+    primary_orders = task._strategies[0]._orders
+    assert all(s._orders is primary_orders for s in task._strategies[:7])
+    assert len({id(s._orders) for s in task._strategies[-2:]}) == 2
+    for shadow in task._strategies[-2:]:
+        assert shadow._orders is not primary_orders
+        assert shadow._orders._broker is None
+        assert shadow._orders._ledger is None
 
 
 def test_each_intraday_strategy_is_opt_in(patched_service_container_deps):
@@ -1457,6 +1460,18 @@ def test_intraday_vbo_gets_its_own_state_file(patched_service_container_deps):
 
     vbo_file = ctx.overseas_intraday_vbo_service._state_file
     assert vbo_file and vbo_file != ctx.overseas_intraday_cb_service._state_file
+
+    shadow = next(
+        svc for svc in ctx.overseas_intraday_task._strategies
+        if svc.STRATEGY_NAME == "LarryWilliamsVBO_overseas_intraday_no_regime"
+    )
+    assert shadow._primary_service is ctx.overseas_intraday_vbo_service
+    assert shadow._state_file != vbo_file
+    assert shadow._orders._live_enabled is False
+    assert shadow._orders._broker is None
+    assert shadow._orders._ledger is None
+    assert shadow._orders._journal_strategy_name == shadow.STRATEGY_NAME
+    assert shadow._orders._paper_signal_source == "overseas_vbo_no_regime_paper"
 
 
 def test_open_position_count_spans_all_strategies(patched_service_container_deps):

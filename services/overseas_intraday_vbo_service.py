@@ -22,6 +22,7 @@ broker 의존을 갖지 않으며, live_enabled=False 인 주문 서비스를 �
 from __future__ import annotations
 
 import logging
+from copy import deepcopy
 from typing import Any, Dict, List, Optional
 
 from common.overseas_types import OverseasExchange
@@ -181,3 +182,30 @@ class OverseasIntradayVBOService(OverseasIntradayStrategyBase):
             2,
             self._macd_slow_period + self._macd_signal_period + self._macd_histogram_rising_bars,
         )
+
+
+class OverseasIntradayVBOShadowService(OverseasIntradayVBOService):
+    """주 전략과 같은 감시 목록으로 국면 게이트만 제외한 Paper 비교 경로."""
+
+    STRATEGY_NAME = "LarryWilliamsVBO_overseas_intraday_no_regime"
+    EVENT_PREFIX = "overseas_intraday_vbo_shadow"
+
+    def __init__(self, *, primary_service: OverseasIntradayVBOService, **kwargs) -> None:
+        kwargs["market_timing_gate"] = False
+        super().__init__(**kwargs)
+        self._primary_service = primary_service
+
+    async def prepare_session(
+        self, trade_date: str, exchange: Optional[OverseasExchange] = None,
+    ) -> int:
+        if self._session_date == trade_date and self._state_loaded and self._watch:
+            return len(self._watch)
+        if self._restored_date != trade_date:
+            await self._restore_state(trade_date)
+            self._restored_date = trade_date
+        if self._primary_service._session_date != trade_date:
+            return 0
+        self._session_date = trade_date
+        self._watch = deepcopy(self._primary_service._watch)
+        self._persist_state()
+        return len(self._watch)

@@ -8,7 +8,7 @@ import pytest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-from services.overseas_intraday_vbo_service import OverseasIntradayVBOService
+from services.overseas_intraday_vbo_service import OverseasIntradayVBOService, OverseasIntradayVBOShadowService
 from common.types import ErrorCode, ResCommonResponse
 from common.overseas_types import OverseasExchange
 
@@ -411,6 +411,34 @@ async def test_bear_regime_blocks_entry_on_breakout():
     assert await s.service.on_price("AAA", 106.0) is None
     s.orders.place_entry.assert_not_awaited()
     assert s.service.get_state()["positions"] == {}
+
+
+@pytest.mark.asyncio
+async def test_vbo_shadow_observes_bear_breakout_without_live_order(tmp_path):
+    primary = _svc(regime=_regime(is_rising=False))
+    await primary.service.prepare_session("20260512")
+    shadow_orders = MagicMock()
+    shadow_orders.place_entry = AsyncMock(return_value=_ok({"would_be": True}))
+    shadow_orders.place_exit = AsyncMock(return_value=_ok({"would_be": True}))
+    shadow = OverseasIntradayVBOShadowService(
+        primary_service=primary.service,
+        candidate_service=primary.candidate_service,
+        stock_query_service=primary.sqs,
+        order_execution_service=shadow_orders,
+        market_regime_service=primary.regime,
+        state_file=str(tmp_path / "vbo_shadow.json"),
+    )
+
+    assert await shadow.prepare_session("20260512") == 1
+    assert shadow._watch == primary.service._watch
+    assert shadow._watch is not primary.service._watch
+    assert shadow._state_file != primary.service._state_file
+    assert await primary.service.on_price("AAA", 106.0) is None
+    assert (await shadow.on_price("AAA", 106.0))["action"] == "BUY"
+    shadow_orders.place_entry.assert_awaited_once()
+    primary.orders.place_entry.assert_not_awaited()
+    primary.regime.classify.assert_awaited_once_with("US")
+    assert primary.service._positions == {}
 
 
 @pytest.mark.asyncio
