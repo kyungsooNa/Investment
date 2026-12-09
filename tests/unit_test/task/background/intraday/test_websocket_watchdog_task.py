@@ -940,6 +940,24 @@ def test_get_progress_with_subscriptions(watchdog_task):
     assert p["capacity_pending_pt_codes"] == 1
 
 
+def test_get_progress_distinguishes_ack_from_recent_price_ticks(watchdog_task):
+    """ACK 미확정이어도 도착한 틱은 별도 수치로 보여준다."""
+    watchdog_task._streaming_stock_repo.get_desired.side_effect = (
+        lambda stream_type: {"005930", "000660"}
+        if stream_type == StreamingType.UNIFIED_PRICE else set()
+    )
+    watchdog_task._streaming_stock_repo.get_active.return_value = set()
+    watchdog_task._price_stream_service.get_last_tick_ts.side_effect = (
+        lambda code: time.time() - 1 if code == "005930" else time.time() - 30
+    )
+
+    p = watchdog_task.get_progress()
+
+    assert p["active_price_codes"] == 0
+    assert p["recent_price_tick_codes"] == 1
+    assert p["recent_unconfirmed_price_codes"] == 1
+
+
 def test_get_progress_data_gap_calculated(watchdog_task):
     """last_data_ts가 설정되면 data_gap_sec을 계산한다."""
     watchdog_task._program_trading_stream_service.last_data_ts = time.time() - 30.0

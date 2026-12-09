@@ -782,6 +782,29 @@ def test_get_background_status_pre_market_health_check_schedule_type(web_client,
     mock_task.get_progress.assert_called_once()
 
 
+def test_get_background_status_shows_idle_opening_reconcile_result(web_client, mock_web_ctx):
+    """개장 대사의 완료 결과는 IDLE 상태에서도 보여야 한다."""
+    mock_task = MagicMock()
+    mock_task._is_refreshing = False
+    delattr(mock_task, "_progress")
+    mock_task.get_progress.return_value = {
+        "running": False,
+        "last_checked_date": "20261209",
+        "last_result": {"mismatch_count": 0, "error": None},
+    }
+    mock_web_ctx.background_scheduler = MagicMock()
+    mock_web_ctx.background_scheduler.get_all_status.return_value = [
+        {"name": "opening_position_reconcile", "state": "idle", "priority": 50},
+    ]
+    mock_web_ctx.background_scheduler.get_task.return_value = mock_task
+
+    response = web_client.get("/api/background/status")
+
+    assert response.status_code == 200
+    assert response.json()["data"][0]["progress"] == mock_task.get_progress.return_value
+    mock_task.get_progress.assert_called_once()
+
+
 def test_get_background_status_cache_warmup_schedule_type(web_client, mock_web_ctx):
     """cache_warmup은 장마감 티켓 배치가 아니라 장전/장중 웜업으로 분류한다."""
     class CacheWarmupTask:
