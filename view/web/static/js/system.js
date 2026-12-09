@@ -367,9 +367,13 @@ function _renderProgressBody(progress, taskName) {
         }
         const subPt = progress.subscribed_pt_codes ?? 0;
         const subPrice = progress.subscribed_price_codes ?? 0;
+        const ackPrice = progress.active_price_codes ?? 0;
+        const recentTicks = progress.recent_price_tick_codes ?? 0;
+        const unconfirmedTicks = progress.recent_unconfirmed_price_codes ?? 0;
+        const unconfirmed = unconfirmedTicks > 0 ? ` · ACK 미확정 틱 ${unconfirmedTicks}` : '';
         const gap = (progress.data_gap_sec !== null && progress.data_gap_sec !== undefined)
             ? ` · 갭 ${progress.data_gap_sec}s` : '';
-        return `${marketBadge} <span style="font-size:0.85em; color:#888;">구독 PT ${subPt} · Price ${subPrice}종목${gap}</span>`;
+        return `${marketBadge} <span style="font-size:0.85em; color:#888;">구독 PT ${subPt} · Price 요청 ${subPrice} · ACK ${ackPrice} · 최근 틱 ${recentTicks}${unconfirmed}${gap}</span>`;
     }
 
     // ── 전략 스케줄러: 활성 전략 수 표시 ──
