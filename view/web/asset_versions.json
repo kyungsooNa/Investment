@@ -116,8 +116,8 @@
     "sha256": "52f74c58ee708dcf3fe3809637e9572d2a4453d417887bb1b03c59c135301b78"
   },
   "js/system.js": {
-    "version": 24,
-    "sha256": "256984dd1072ee6c0f7733ec82e626aa97ad645d41fa6b20946fecb16b1028e4"
+    "version": 25,
+    "sha256": "a27262d303c21be139978ccae12f6f62ef516fcddb4a42d6c8b2ac2c37b7fe03"
   },
   "js/trade_trends.js": {
     "version": 6,
