@@ -467,12 +467,16 @@ class WebSocketWatchdogTask(SchedulableTask):
         pending_pt = 0
         pending_price = 0
         capacity_pending_pt = 0
+        desired_price_codes = set()
+        active_price_codes = set()
         if self._streaming_stock_repo:
             from repositories.streaming_stock_repo import StreamingType
             subscribed_pt = len(self._streaming_stock_repo.get_desired(StreamingType.PROGRAM_TRADING))
-            subscribed_price = len(self._streaming_stock_repo.get_desired(StreamingType.UNIFIED_PRICE))
+            desired_price_codes = set(self._streaming_stock_repo.get_desired(StreamingType.UNIFIED_PRICE))
+            subscribed_price = len(desired_price_codes)
             active_pt = len(self._streaming_stock_repo.get_active(StreamingType.PROGRAM_TRADING))
-            active_price = len(self._streaming_stock_repo.get_active(StreamingType.UNIFIED_PRICE))
+            active_price_codes = set(self._streaming_stock_repo.get_active(StreamingType.UNIFIED_PRICE))
+            active_price = len(active_price_codes)
             pending_pt = len(self._streaming_stock_repo.get_pending(StreamingType.PROGRAM_TRADING))
             pending_price = len(self._streaming_stock_repo.get_pending(StreamingType.UNIFIED_PRICE))
             capacity_getter = getattr(
@@ -486,12 +490,18 @@ class WebSocketWatchdogTask(SchedulableTask):
         last_ts = 0.0
         data_gap = None
         price_gap = None
+        recent_price_tick_codes = set()
         if self._program_trading_stream_service:
             last_ts = getattr(self._program_trading_stream_service, "last_data_ts", 0.0)
             if last_ts > 0:
                 data_gap = round(time.time() - last_ts, 1)
 
         if self._price_stream_service:
+            now = time.time()
+            recent_price_tick_codes = {
+                code for code in desired_price_codes
+                if 0 <= now - self._price_stream_service.get_last_tick_ts(code) <= 5
+            }
             last_price_ts = self._price_stream_service.get_last_any_tick_ts()
             if last_price_ts > 0:
                 price_gap = round(time.time() - last_price_ts, 1)
@@ -505,6 +515,8 @@ class WebSocketWatchdogTask(SchedulableTask):
             "desired_price_codes": subscribed_price,
             "active_pt_codes": active_pt,
             "active_price_codes": active_price,
+            "recent_price_tick_codes": len(recent_price_tick_codes),
+            "recent_unconfirmed_price_codes": len(recent_price_tick_codes - active_price_codes),
             "pending_pt_codes": pending_pt,
             "pending_price_codes": pending_price,
             "capacity_pending_pt_codes": capacity_pending_pt,
