@@ -55,6 +55,7 @@ def test_low_level_helpers_cover_empty_and_parse_edges():
     """리포트 헬퍼의 빈 값/파싱 실패/수동 소스명 경계를 검증한다."""
     assert _is_data_error_reason("") is False
     assert _is_data_error_reason("invalid price data: open or current is zero") is True
+    assert _is_data_error_reason("execution_strength_missing") is True
     assert _to_float(object()) is None
     assert _first_number({"a": "bad", "b": "3.5"}, "a", "b") == 3.5
     assert _first_number({"a": "bad"}, "a") is None

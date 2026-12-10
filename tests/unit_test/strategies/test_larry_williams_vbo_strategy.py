@@ -425,6 +425,23 @@ class TestLarryWilliamsVBOStrategy(unittest.IsolatedAsyncioTestCase):
         signals = await strategy.scan()
         self.assertEqual(signals, [])
 
+    async def test_scan_reports_missing_execution_strength_separately(self):
+        strategy, sqs, _ = self._make_strategy(k_value=0.5, confidence_threshold=120.0)
+        sqs.get_top_trading_value_stocks.return_value = self._pool_b()
+        sqs.get_recent_daily_ohlcv.return_value = _ohlcv_resp(high=72000, low=70000)
+        sqs.handle_get_current_stock_price.return_value = _price_resp(
+            current=72000, open_price=70000,
+            pgtr_ntby_qty=700_000, acml_tr_pbmn=50_000_000_000,
+        )
+        sqs.get_stock_conclusion.return_value = ResCommonResponse(
+            rt_cd=ErrorCode.SUCCESS.value, msg1="OK", data={"output": [{}]},
+        )
+
+        with patch.object(strategy, "_passes_validity_filter", return_value=True), \
+             patch.object(strategy, "_log_entry_rejected") as rejected:
+            self.assertEqual(await strategy.scan(), [])
+        self.assertIn("execution_strength_missing", [call.args[1] for call in rejected.call_args_list])
+
     # ── 프로그램 순매수 필터 ──────────────────────────────────────────
 
     async def test_scan_rejects_negative_program_buy(self):
@@ -905,10 +922,19 @@ class TestLarryWilliamsVBOStrategy(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(strategy._range_cache.ranges, {"OK1": 2000.0, "OK2": 2000.0})
 
-    async def test_get_execution_strength_returns_zero_on_exception(self):
+    async def test_get_execution_strength_returns_none_on_exception(self):
         strategy, sqs, _ = self._make_strategy()
         sqs.get_stock_conclusion.side_effect = RuntimeError("conclusion down")
 
+        self.assertIsNone(await strategy._get_execution_strength("005930"))
+
+    async def test_get_execution_strength_distinguishes_missing_from_zero(self):
+        strategy, sqs, _ = self._make_strategy()
+        sqs.get_stock_conclusion.return_value = ResCommonResponse(
+            rt_cd=ErrorCode.SUCCESS.value, msg1="OK", data={"output": [{}]},
+        )
+        self.assertIsNone(await strategy._get_execution_strength("005930"))
+        sqs.get_stock_conclusion.return_value = _conclusion_resp(0.0)
         self.assertEqual(await strategy._get_execution_strength("005930"), 0.0)
 
     async def test_program_buy_filter_rejects_missing_values_and_bad_payload(self):

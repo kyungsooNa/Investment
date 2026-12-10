@@ -261,6 +261,13 @@ class LarryWilliamsVBOStrategy(LiveStrategy):
                 # 7) 스냅샷 체결강도 >= 120%
                 cgld = await self._get_execution_strength(code)
                 log_data["execution_strength"] = cgld
+                if cgld is None:
+                    self._log_entry_rejected(
+                        log_data,
+                        "execution_strength_missing",
+                        "체결강도 응답 누락",
+                    )
+                    continue
                 if cgld < self._cfg.confidence_threshold:
                     self._log_entry_rejected(
                         log_data,
@@ -854,7 +861,7 @@ class LarryWilliamsVBOStrategy(LiveStrategy):
                     return value
         return 0
 
-    async def _get_execution_strength(self, code: str) -> float:
+    async def _get_execution_strength(self, code: str) -> Optional[float]:
         """체결강도(%) 스냅샷 1회 조회.
 
         get_stock_conclusion() → data["output"][0]["tday_rltv"]
@@ -865,10 +872,10 @@ class LarryWilliamsVBOStrategy(LiveStrategy):
                 output = resp.data.get("output") if isinstance(resp.data, dict) else None
                 if output and isinstance(output, list) and output:
                     val = output[0].get("tday_rltv")
-                    return float(val) if val else 0.0
+                    return float(val) if val not in (None, "") else None
         except Exception as e:
             self._logger.warning({"event": "execution_strength_error", "code": code, "error": str(e)})
-        return 0.0
+        return None
 
     def _passes_program_buy_filter(self, data: dict, log_data: dict) -> bool:
         """프로그램 누적 순매수 >= 거래대금 × 10% AND 양수(+) 확인.
