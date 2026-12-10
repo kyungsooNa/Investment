@@ -133,6 +133,7 @@ _GATE_PRIORITY: Dict[Tuple[str, str], int] = {
 
 # 전략 로직이 아닌 데이터 수신/파싱 이슈로 거절된 경우 (매수 실패 통계에서 분리)
 _DATA_ERROR_REASON_PATTERNS = (
+    "execution_strength_missing",
     "시가/현재가 0",
     "invalid price data",
     "open or current is zero",
@@ -256,6 +257,7 @@ _REASON_KR: Dict[str, str] = {
     # ── 공통 ────────────────────────────────────────────────────
     "smart_money_filter_failed":     "수급 미달",
     "low_execution_strength":        "체결강도 미달",
+    "execution_strength_missing":   "체결강도 데이터 누락",
     "insufficient_projected_volume": "거래량 미달",
     "insufficient_volume":           "거래량 미달",
     "insufficient_volume_data":      "거래량 데이터 부족",
