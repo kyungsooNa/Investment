@@ -56,6 +56,7 @@ from task.background.intraday.overseas_intraday_task import OverseasIntradayTask
 from task.background.intraday.us_market_timing_daily_update_task import USMarketTimingDailyUpdateTask
 from view.web.bootstrap.overseas_growth_strategy_bootstrap import OverseasGrowthStrategyBootstrap
 from view.web.bootstrap.overseas_rsi2_shadow_bootstrap import build_rsi2_shadow
+from view.web.bootstrap.overseas_vbo_shadow_bootstrap import build_vbo_shadow
 
 if TYPE_CHECKING:  # pragma: no cover
     from view.web.web_app_initializer import WebAppContext
@@ -480,6 +481,7 @@ class OverseasBootstrap:
             return opts
 
         services = strategy_services
+        shadow_services = []
         if getattr(vbo_cfg, "enabled", False):
             # VBO 는 K·손절·MACD 필터 인자를 따로 받는다(베이스 공통 인자는 `common` 과 같은 값).
             ctx.overseas_intraday_vbo_service = OverseasIntradayVBOService(
@@ -496,6 +498,10 @@ class OverseasBootstrap:
                 **_opts(vbo_cfg, OverseasIntradayVBOService),
             )
             services.append(ctx.overseas_intraday_vbo_service)
+            shadow_services.append(build_vbo_shadow(
+                ctx, vbo_cfg, ctx.overseas_intraday_vbo_service, common, paper_journal,
+                self._vbo_macd_filter_opts(overseas_stock_cfg), _opts,
+            ))
 
         cb_cfg = getattr(overseas_stock_cfg, "intraday_channel_breakout", None)
         if getattr(cb_cfg, "enabled", False):
@@ -515,6 +521,7 @@ class OverseasBootstrap:
                 ctx, rsi2_cfg, ctx.overseas_intraday_rsi2_service,
                 common, us_calendar, paper_journal,
             )
+            shadow_services.append(rsi2_shadow)
 
         bgu_cfg = getattr(overseas_stock_cfg, "intraday_buyable_gap_up", None)
         if getattr(bgu_cfg, "enabled", False):
@@ -542,7 +549,7 @@ class OverseasBootstrap:
             logger=ctx.logger,
         )
         ctx.overseas_intraday_task = OverseasIntradayTask(
-            strategy_services=[*services, rsi2_shadow] if getattr(rsi2_cfg, "enabled", False) else services,
+            strategy_services=[*services, *shadow_services],
             broker=ctx.broker,
             market_clock=intraday_us_clock,
             us_market_calendar_service=us_calendar,
