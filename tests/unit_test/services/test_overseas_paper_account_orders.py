@@ -195,6 +195,20 @@ async def test_entry_filled_qty_sums_rows_of_the_order():
 
 
 @pytest.mark.asyncio
+async def test_entry_filled_qty_matches_order_no_without_leading_zeros():
+    """주문 응답 ODNO 와 체결내역 odno 의 0 패딩이 다르면 '모름'으로 빠져 미체결이 보유로 남는다."""
+    broker = _broker()
+    broker.inquire_overseas_ccnl = AsyncMock(return_value=_ccnl([
+        {"odno": "0001234", "ft_ccld_qty": "0"},
+    ]))
+    svc, _ = _svc(broker)
+
+    assert await svc.get_order_filled_qty(
+        code="AAPL", order_no="1234", exchange=OverseasExchange.NASD, order_date="20260512",
+    ) == 0
+
+
+@pytest.mark.asyncio
 async def test_entry_filled_qty_is_zero_for_listed_unfilled_order():
     broker = _broker()
     broker.inquire_overseas_ccnl = AsyncMock(return_value=_ccnl([

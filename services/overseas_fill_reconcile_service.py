@@ -42,6 +42,14 @@ def _first_key(row: Dict[str, Any], keys) -> str:
     return ""
 
 
+def _normalize_order_no(value: Any) -> str:
+    """주문 응답 ODNO 와 체결내역 odno 는 앞자리 0 패딩이 다를 수 있다(2026-12-09 모의 프로브)."""
+    text = str(value or "").strip()
+    if text.isdecimal():
+        return text.lstrip("0") or "0"
+    return text
+
+
 class OverseasFillReconcileService:
     def __init__(
         self,
@@ -95,10 +103,10 @@ class OverseasFillReconcileService:
         for hold in holds:
             order_no = str(hold.get("order_no") or "").strip()
             ledger_qty = _to_int(hold.get("qty"))
-            if not order_no or order_no not in filled_by_order:
-                verdict, filled = VERDICT_UNKNOWN, None
+            filled = self._filled_qty_for(filled_by_order, order_no)
+            if filled is None:
+                verdict = VERDICT_UNKNOWN
             else:
-                filled = filled_by_order[order_no]
                 if filled <= 0:
                     verdict = VERDICT_UNFILLED
                 elif filled < ledger_qty:
@@ -147,6 +155,15 @@ class OverseasFillReconcileService:
                 "diffs": diffs,
             },
         )
+
+    @staticmethod
+    def _filled_qty_for(filled_by_order: Dict[str, int], order_no: Any) -> Optional[int]:
+        """주문번호의 체결수량 합. 0 패딩만 다른 키는 같은 주문으로 본다. 없으면 None(모름)."""
+        target = _normalize_order_no(order_no)
+        if not target:
+            return None
+        matches = [qty for key, qty in filled_by_order.items() if _normalize_order_no(key) == target]
+        return sum(matches) if matches else None
 
     @staticmethod
     def _filled_qty_by_order(data: Any) -> Dict[str, int]:
