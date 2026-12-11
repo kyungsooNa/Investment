@@ -17,6 +17,9 @@ from services.premarket_direction_service import (
     PremarketDirectionService,
     SIGNAL_POLICY_VERSION,
     _body_signal,
+    body_calibration,
+    build_dataset,
+    summarize_reference_body_track,
     build_forecast_features,
     summarize_body_track,
     summarize_policy_track,
@@ -134,7 +137,9 @@ def test_body_signal_requires_historical_skill_and_clear_probability():
     assert _body_signal("KOSDAQ", 0.01) is False
     assert _body_signal("000660", 0.59) is False
     assert _body_signal("000660", 0.60) is True
-    assert _body_signal("000660", 0.40) is True
+    # 음봉 우세는 표본외 검증에서 '항상 음봉' 기준선과 적중률이 같았다(59.5% vs 59.5%) — 신호 아님.
+    assert _body_signal("000660", 0.40) is False
+    assert _body_signal("000660", 0.10) is False
 
 
 @pytest.mark.asyncio
@@ -153,10 +158,9 @@ async def test_refresh_predicts_up_after_strong_us_session_and_notifies():
         assert target["probability"] > 0.6
         assert target["outlook"] == "상승 우세"
         assert 0.0 <= target["body_probability"] <= 1.0
-        assert target["body_outlook"] in {"양봉 우세", "음봉 우세", "판단 보류"}
-        assert target["body_signal"] is (target["code"] == "000660" and (
-            target["body_probability"] >= 0.6 or target["body_probability"] <= 0.4
-        ))
+        assert target["body_outlook"] in {"양봉 우세", "판단 보류"}
+        assert target["body_signal"] is (target["code"] == "000660"
+                                         and target["body_probability"] >= 0.6)
         assert target["train_days"] >= 250
     assert {f["name"] for f in result["features"]} == {"sox", "ndx", "spx", "ewy", "vix", "usdkrw", "mu"}
     spx = next(f for f in result["features"] if f["name"] == "spx")
@@ -496,7 +500,7 @@ async def test_notification_separates_forecast_previous_results_and_sample_sizes
         "\n📋 전 거래일(2026-11-23) 전일 대비 1/1 적중\n"
         "• 코스피 ▼ 97% → -3.31% ✅\n"
         "📈 최근 20회 전일 대비 신호 적중: 코스피 1/1(양음봉 신호 1/1) · 표본 부족\n"
-        "※ 확률은 모델 추정치. 양음봉(종가>시가)은 하이닉스 우세 구간만 표시"
+        "※ 확률은 모델 추정치. 양음봉(종가>시가)은 하이닉스 양봉 우세 구간만 표시"
     )
 
 
@@ -507,11 +511,12 @@ async def test_notification_keeps_clear_hynix_body_signal():
     await svc._notify({
         "base_date": "2026-11-18", "features": [],
         "targets": [{"code": "000660", "name": "SK하이닉스",
-                     "body_probability": 0.38, "body_outlook": "음봉 우세",
-                     "body_signal": True, "probability": 0.73, "outlook": "상승 우세"}],
+                     "body_probability": 0.69, "body_outlook": "양봉 우세",
+                     "body_signal": True, "probability": 0.23, "outlook": "하락 우세",
+                     "body_calibration": {"n": 15, "hits": 11}}],
     })
     message = notifier.emit.await_args.kwargs["message"]
-    assert "• SK하이닉스 ▲ 상승 73% · 상승 우세 | 음봉 62%" in message
+    assert "• SK하이닉스 ▼ 하락 77% · 하락 우세 | 양봉 69% (과거 유사 15회 중 73% 적중)" in message
     assert "신호 없음" not in message
     assert "📈 적중 기록 쌓는 중" in message
 
@@ -525,13 +530,31 @@ async def test_notification_shows_previous_body_result_only_for_signal():
         "targets": [{"code": "000660", "name": "SK하이닉스",
                      "body_probability": 0.5, "body_outlook": "판단 보류",
                      "body_signal": False, "probability": 0.37, "outlook": "하락 우세",
-                     "previous": {"date": "2026-11-18", "body_probability": 0.41, "body_signal": True,
+                     "previous": {"date": "2026-11-18", "body_probability": 0.64, "body_signal": True,
                                   "actual_body_change": -0.01, "probability": 0.75,
                                   "actual_change": 0.0246}}],
     })
     message = notifier.emit.await_args.kwargs["message"]
     assert "• SK하이닉스 ▼ 하락 63% · 하락 우세\n" in message
-    assert "• SK하이닉스 ▲ 75% → +2.46% ✅ | 음봉 59% → 음봉 ✅" in message
+    assert "• SK하이닉스 ▲ 75% → +2.46% ✅ | 양봉 64% → 음봉 ❌" in message
+
+
+@pytest.mark.asyncio
+async def test_notification_hides_previous_legacy_bearish_body_signal():
+    """정책 변경 전 기록된 음봉 신호는 더 이상 신호로 보여주지 않는다."""
+    notifier = MagicMock(emit=AsyncMock())
+    svc = _service(FakeFetcher(today_open=None), notifier=notifier)
+    await svc._notify({
+        "base_date": "2026-11-18", "features": [],
+        "targets": [{"code": "000660", "name": "SK하이닉스",
+                     "body_probability": 0.5, "body_signal": False,
+                     "probability": 0.37, "outlook": "하락 우세",
+                     "previous": {"date": "2026-11-18", "body_probability": 0.41, "body_signal": True,
+                                  "actual_body_change": -0.01, "probability": 0.75,
+                                  "actual_change": 0.0246}}],
+    })
+    message = notifier.emit.await_args.kwargs["message"]
+    assert "• SK하이닉스 ▲ 75% → +2.46% ✅\n" in message
 
 
 @pytest.mark.asyncio
@@ -791,3 +814,100 @@ async def test_error_message_names_exception_type_when_message_is_empty(tmp_path
     fetcher.fetch_kr_index = AsyncMock(side_effect=ReadTimeout())
     result = await _service(fetcher, history_path=path).report_close("2026-11-19")
     assert result["error"] == "ReadTimeout"
+
+
+# ── 양음봉: 음봉 신호 제외 + 과거 유사 확률대 적중률 ───────────────────
+
+def test_legacy_bearish_body_signal_moves_to_reference_track():
+    """정책 변경 전 body_signal=True 로 기록된 음봉 예측은 신호 누적에서 빠지고 참고로 간다."""
+    history = {
+        "2026-12-02": {"000660": {"signal_policy_version": SIGNAL_POLICY_VERSION,
+                                    "probability": 0.7, "actual_change": 0.01,
+                                    "body_probability": 0.7, "body_signal": True,
+                                    "actual_body_change": 0.01}},
+        "2026-12-03": {"000660": {"signal_policy_version": SIGNAL_POLICY_VERSION,
+                                    "probability": 0.7, "actual_change": 0.01,
+                                    "body_probability": 0.3, "body_signal": True,
+                                    "actual_body_change": -0.01}},
+    }
+    signal = summarize_policy_track(history, "000660", body=True, window=None)
+    reference = summarize_reference_body_track(history, "000660", window=None)
+    assert (signal["n"], signal["hits"]) == (1, 1)
+    assert (reference["n"], reference["hits"]) == (1, 1)
+
+
+def _calibration_rows(n=420):
+    """us 가 크게 빠진 날(-2%)은 양봉, 나머지는 음봉인 합성 데이터."""
+    rows = []
+    for i in range(n):
+        drop = i % 7 == 0
+        rows.append({"spx": -0.02 if drop else ((i * 13) % 9 - 4) / 1000.0,
+                     "up_body": 1 if drop else 0})
+    return rows
+
+
+def test_body_calibration_counts_out_of_sample_bullish_signals_near_probability():
+    rows = _calibration_rows()
+    calib = body_calibration(rows, ["spx"], 0.7, min_train=100, refit_every=10, band=0.3)
+    assert calib["n"] > 0
+    # 급락 다음날은 항상 양봉이므로 유사 확률대 신호는 전부 맞아야 한다.
+    assert calib["hits"] == calib["n"]
+
+
+def test_body_calibration_ignores_days_outside_band_and_without_history():
+    rows = _calibration_rows()
+    assert body_calibration(rows, ["spx"], 0.99, min_train=100, refit_every=10, band=0.001)["n"] == 0
+    assert body_calibration(rows[:50], ["spx"], 0.7, min_train=100)["n"] == 0
+
+
+@pytest.mark.asyncio
+async def test_refresh_attaches_and_records_body_calibration_for_hynix_signal(tmp_path, monkeypatch):
+    import services.premarket_direction_service as mod
+    monkeypatch.setattr(mod, "_body_signal", lambda code, p: code == "000660")
+    monkeypatch.setattr(mod, "body_calibration", lambda *a, **k: {"n": 12, "hits": 9})
+    path = tmp_path / "history.json"
+    svc = _service(FakeFetcher(today_open=None), history_path=path)
+
+    result = await svc.refresh(notify=False)
+
+    hynix = next(t for t in result["targets"] if t["code"] == "000660")
+    kospi = next(t for t in result["targets"] if t["code"] == "KOSPI")
+    assert hynix["body_calibration"] == {"n": 12, "hits": 9}
+    assert "body_calibration" not in kospi
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["2026-11-19"]["000660"]["body_calibration"] == {"n": 12, "hits": 9}
+
+
+@pytest.mark.asyncio
+async def test_close_notification_shows_body_calibration_on_signal_line():
+    notifier = MagicMock(emit=AsyncMock())
+    svc = _service(FakeFetcher(today_open=None), notifier=notifier)
+    await svc._notify_result({"date": "2026-12-11", "targets": [{
+        "code": "000660", "name": "SK하이닉스", "probability": 0.23,
+        "actual_change": -0.0812, "direction_hit": True, "direction_signal": True,
+        "body_probability": 0.69, "actual_body_change": -0.0202,
+        "body_hit": False, "body_signal": True,
+        "body_calibration": {"n": 10, "hits": 7},
+        "score": {"hits": 1, "total": 2},
+        "body_total": {"hits": 0, "n": 1}, "total": {"hits": 1, "n": 1},
+    }]})
+    message = notifier.emit.await_args.kwargs["message"]
+    assert ("❌ 실패 | SK하이닉스 양음봉 양봉 69% → 음봉(-2.02%) · 과거 유사 10회 중 70% 적중"
+            in message)
+
+
+@pytest.mark.asyncio
+async def test_previous_legacy_bearish_body_signal_is_exposed_as_reference(tmp_path):
+    """웹 홈 카드는 previous.body_signal 로 적중/참고를 가른다 — 옛 음봉 신호는 참고로 내보낸다."""
+    path = tmp_path / "history.json"
+    path.write_text(json.dumps({
+        "2026-11-18": {"000660": {"signal_policy_version": SIGNAL_POLICY_VERSION,
+                                    "probability": 0.3, "actual_change": None,
+                                    "body_probability": 0.3, "body_signal": True,
+                                    "actual_body_change": None}},
+    }), encoding="utf-8")
+    result = await _service(FakeFetcher(today_open=None), history_path=path).refresh(notify=False)
+
+    hynix = next(t for t in result["targets"] if t["code"] == "000660")
+    assert hynix["previous"]["date"] == "2026-11-18"
+    assert hynix["previous"]["body_signal"] is False
