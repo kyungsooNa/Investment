@@ -105,6 +105,29 @@ async def test_order_missing_from_history_is_unknown_not_unfilled(repo):
     assert repo.get_holds()[0]["qty"] == 3
 
 
+@pytest.mark.parametrize("ledger_no, history_no", [("1234", "0001234"), ("0001234", "1234")])
+async def test_order_no_matches_regardless_of_leading_zeros(repo, ledger_no, history_no):
+    """주문 응답과 체결내역의 주문번호는 앞자리 0 패딩이 다를 수 있다(2026-12-09 모의 프로브)."""
+    repo.log_buy("AAPL", OverseasExchange.NASD, 190.0, 3, order_no=ledger_no)
+    service, _ = _service(repo, [{"odno": history_no, "ft_ccld_qty": "0"}])
+
+    resp = await service.reconcile(start_date="20260813", end_date="20260813", apply=True)
+
+    assert resp.data["counts"]["unfilled"] == 1
+    assert repo.get_holds() == []
+
+
+def test_filled_qty_for_sums_rows_with_equivalent_order_numbers():
+    from services.overseas_fill_reconcile_service import OverseasFillReconcileService as Svc
+
+    totals = {"0001234": 2, "1234": 1, "A0001234": 9}
+
+    assert Svc._filled_qty_for(totals, "001234") == 3
+    assert Svc._filled_qty_for(totals, "A0001234") == 9
+    assert Svc._filled_qty_for(totals, "A1234") is None
+    assert Svc._filled_qty_for(totals, "") is None
+
+
 async def test_broker_failure_leaves_ledger_untouched(repo):
     repo.log_buy("AAPL", OverseasExchange.NASD, 190.0, 3, order_no="0001234")
     service, _ = _service(repo, [], rt_cd=ErrorCode.API_ERROR.value)

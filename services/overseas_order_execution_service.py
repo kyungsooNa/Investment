@@ -169,8 +169,10 @@ class OverseasOrderExecutionService:
             return None
         if getattr(resp, "rt_cd", None) != ErrorCode.SUCCESS.value:
             return None
-        return OverseasFillReconcileService._filled_qty_by_order(
-            getattr(resp, "data", None)).get(str(order_no))
+        return OverseasFillReconcileService._filled_qty_for(
+            OverseasFillReconcileService._filled_qty_by_order(getattr(resp, "data", None)),
+            order_no,
+        )
 
     async def cancel_order(
         self, *, code: str, order_no: str, exchange: Optional[OverseasExchange],
