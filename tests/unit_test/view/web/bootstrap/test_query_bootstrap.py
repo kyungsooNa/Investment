@@ -107,6 +107,8 @@ def test_overseas_market_stats_service_built_when_overseas_enabled():
     _run_query_bootstrap(ctx)
 
     assert ctx.overseas_market_stats_service is not None
+    # 랭킹 화면 자동 갱신 게이트 — 미국 정규장(ET) 진행 여부가 배선돼야 한다.
+    assert ctx.overseas_market_stats_service._market_open_fn is not None
 
 
 def test_overseas_market_stats_service_none_when_overseas_disabled():

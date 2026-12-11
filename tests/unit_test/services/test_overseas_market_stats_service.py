@@ -383,4 +383,24 @@ async def test_ranking_empty_universe_returns_empty(provider):
         universe_factory=lambda: empty, provider=provider, clock=lambda: 0.0
     )
 
-    assert (await service.get_ranking("rise")) == {"fx_rate": None, "items": [], "updated_at": None}
+    assert (await service.get_ranking("rise")) == {
+        "fx_rate": None, "items": [], "updated_at": None, "market_open": False,
+    }
+
+
+async def test_ranking_reports_market_open_from_injected_gate(universe, ranking_provider):
+    """화면이 미국 정규장에만 자동 갱신하도록 서버가 장 진행 여부를 함께 준다."""
+    is_open = [True]
+    service = OverseasMarketStatsService(
+        universe_factory=lambda: universe, provider=ranking_provider, clock=lambda: 0.0,
+        market_open_fn=lambda: is_open[0],
+    )
+
+    assert (await service.get_ranking("rise"))["market_open"] is True
+    is_open[0] = False
+    assert (await service.get_ranking("rise"))["market_open"] is False
+
+
+async def test_ranking_market_open_false_without_gate(ranking_service):
+    assert (await ranking_service.get_ranking("rise"))["market_open"] is False
+

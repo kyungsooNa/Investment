@@ -80,8 +80,8 @@
     "sha256": "b161830bcc4840c6b032c0dea82536a0d8552fc80348a256c7484001a4283170"
   },
   "js/overseas_ranking.js": {
-    "version": 2,
-    "sha256": "3a4d63c78e54c29ad9fc48b443b9466c46a14a0662cf47dafd2d6072e8631156"
+    "version": 3,
+    "sha256": "b57ea1090ae908d399655c7a50b31200952c76c255e036023c5cf87f0d2c3835"
   },
   "js/overseas_stock.js": {
     "version": 4,
