@@ -3,6 +3,12 @@
 let _overseasRankRequestSequence = 0;
 let _overseasRankCategory = 'rise';
 let _overseasRankLimit = 30;
+// 서버가 마지막 응답에 실어 준 미국 정규장 진행 여부. 장외·휴장이면 되물어도 같은 값이다.
+let _overseasRankMarketOpen = false;
+
+// 시가총액 화면과 같은 5분 주기. 스냅샷은 시총·히트맵과 공유 캐시라 외부 호출을 크게 늘리지 않는다.
+const OVERSEAS_RANKING_REFRESH_MS = 5 * 60 * 1000;
+let _overseasRankRefreshTimer = null;
 
 const OVERSEAS_RANK_LABELS = {
     rise: '상승률',
@@ -80,7 +86,8 @@ function _renderOverseasRanking(div, data, category) {
     `;
 }
 
-async function loadOverseasRanking(category = _overseasRankCategory) {
+// showLoading:false 는 자동 갱신용이다 — 매 주기마다 '로딩 중'으로 비우면 화면이 깜빡인다.
+async function loadOverseasRanking(category = _overseasRankCategory, options = {}) {
     const requestSequence = ++_overseasRankRequestSequence;
     const isLatestRequest = () => requestSequence === _overseasRankRequestSequence;
     _overseasRankCategory = category;
@@ -94,7 +101,7 @@ async function loadOverseasRanking(category = _overseasRankCategory) {
 
     const div = document.getElementById('overseas-ranking-result');
     if (!div) return;
-    showLoading(div, '미국 랭킹 조회 중...');
+    if (options.showLoading !== false) showLoading(div, '미국 랭킹 조회 중...');
 
     try {
         const query = `limit=${encodeURIComponent(_overseasRankLimit)}`;
@@ -112,6 +119,7 @@ async function loadOverseasRanking(category = _overseasRankCategory) {
             showError(div, `실패: ${json.msg1 || '미국 랭킹 조회에 실패했습니다.'}`);
             return;
         }
+        _overseasRankMarketOpen = json.data?.market_open === true;
         _renderOverseasRanking(div, json.data || {}, category);
     } catch (e) {
         console.error('[overseas-ranking] 랭킹 조회 오류', e);
@@ -127,12 +135,35 @@ function setOverseasRankingLimit(limit) {
     void loadOverseasRanking(_overseasRankCategory);
 }
 
+async function _overseasRankingRefreshTick() {
+    // pjax 로 다른 화면에 가 있으면 스스로 멈춘다 (타이머는 문서를 떠나도 계속 돈다).
+    if (!document.getElementById('overseas-ranking-result')) {
+        _stopOverseasRankingAutoRefresh();
+        return;
+    }
+    // 미국 정규장이 아니면 값이 그대로이니 조회하지 않는다.
+    if (document.hidden || !_overseasRankMarketOpen) return;
+    await loadOverseasRanking(_overseasRankCategory, { showLoading: false });
+}
+
+function _stopOverseasRankingAutoRefresh() {
+    if (_overseasRankRefreshTimer === null) return;
+    clearInterval(_overseasRankRefreshTimer);
+    _overseasRankRefreshTimer = null;
+}
+
+function initOverseasRankingPage() {
+    void loadOverseasRanking('rise');
+    _stopOverseasRankingAutoRefresh();  // pjax 재진입 시 타이머가 겹쳐 걸리지 않게 한다.
+    _overseasRankRefreshTimer = setInterval(_overseasRankingRefreshTick, OVERSEAS_RANKING_REFRESH_MS);
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     if (window.location.pathname !== '/overseas-ranking') return;
-    void loadOverseasRanking('rise');
+    initOverseasRankingPage();
 });
 
 document.addEventListener('pjax:ready', (e) => {
     if (e.detail?.path !== '/overseas-ranking') return;
-    void loadOverseasRanking('rise');
+    initOverseasRankingPage();
 });

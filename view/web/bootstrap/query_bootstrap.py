@@ -106,10 +106,15 @@ class QueryBootstrap:
         ctx.overseas_market_stats_service = None
         if not is_market_enabled(ctx, "overseas_us"):
             return
+        us_calendar = self._us_market_calendar_factory(
+            market_clock=MarketClock.for_us_equities(logger=ctx.logger),
+            logger=ctx.logger,
+        )
         ctx.overseas_market_stats_service = OverseasMarketStatsService(
             universe_factory=lambda: SP500Repository(logger=ctx.logger),
             provider=YahooUsMarketCapProvider(logger=ctx.logger),
             logger=ctx.logger,
+            market_open_fn=us_calendar.is_regular_session_open,
         )
 
     def _build_market_cap_gap_tasks(self, config: dict[str, Any], needs_batch: bool) -> None:

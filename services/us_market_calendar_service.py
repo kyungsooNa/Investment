@@ -125,6 +125,17 @@ class USMarketCalendarService:
         """해당 거래일의 정규장 마감 시각 (ET, "HH:MM"). Phase 5 EOD 청산 판단용."""
         return "13:00" if self.is_early_close_day(yyyymmdd) else "16:00"
 
+    def is_regular_session_open(self, now=None) -> bool:
+        """지금(ET) 정규장이 열려 있는지 — 휴장일·주말·조기폐장(13:00)을 반영한다."""
+        now = now or self._market_clock.get_current_kst_time()
+        date_str = now.strftime(_DATE_FMT)
+        if not self.is_trading_day(date_str):
+            return False
+        open_dt = self._market_clock.get_market_open_time(now)
+        close_h, close_m = map(int, self.get_close_time_str(date_str).split(":"))
+        close_dt = open_dt.replace(hour=close_h, minute=close_m)
+        return open_dt <= now <= close_dt
+
     async def get_latest_trading_date(self) -> Optional[str]:
         """US 클럭 기준 오늘 포함 가장 최근 거래일 (YYYYMMDD).
 

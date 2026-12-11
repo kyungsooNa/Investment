@@ -37,6 +37,8 @@ class OverseasMarketStatsService:
         ttl_sec: float = 45.0,
         clock=time.monotonic,
         wall_clock=time.time,
+        # 미국 정규장 진행 여부. 랭킹 화면이 장중에만 자동 갱신하도록 응답에 실어 보낸다.
+        market_open_fn=None,
     ):
         # 유니버스는 첫 조회 시점에 만든다. 구성종목 DB 가 없으면 생성에 외부 다운로드가
         # 따라붙는데, 이를 웹 시작 경로에 두면 아무도 안 보는 화면 때문에 부팅이 늦어진다.
@@ -48,6 +50,7 @@ class OverseasMarketStatsService:
         self._ttl_sec = ttl_sec
         self._clock = clock
         self._wall_clock = wall_clock
+        self._market_open_fn = market_open_fn
         self._lock = asyncio.Lock()
         self._cached_at: Optional[float] = None
         self._updated_at: Optional[float] = None
@@ -127,7 +130,12 @@ class OverseasMarketStatsService:
             self._to_item(snap, rank, fx_rate)
             for rank, snap in enumerate(ranked, 1)
         ]
-        return {"fx_rate": fx_rate, "items": items, "updated_at": updated_at}
+        return {
+            "fx_rate": fx_rate,
+            "items": items,
+            "updated_at": updated_at,
+            "market_open": bool(self._market_open_fn and self._market_open_fn()),
+        }
 
     def _to_item(self, snap, rank: int, fx_rate: Optional[float]) -> dict:
         meta = self._universe.get_meta(snap.symbol) if self._universe else None

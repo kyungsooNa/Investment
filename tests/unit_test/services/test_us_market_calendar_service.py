@@ -93,3 +93,37 @@ class TestLatestTradingDate:
     async def test_trading_day_returns_itself(self):
         svc = _svc(clock_date="20260702")
         assert await svc.get_latest_trading_date() == "20260702"
+
+
+class TestRegularSessionOpen:
+    """미국 정규장(ET 09:30~16:00, 조기폐장일 13:00) 진행 여부 — 화면 자동 갱신 게이트."""
+
+    @staticmethod
+    def _real_svc() -> USMarketCalendarService:
+        from core.market_clock import MarketClock
+        return USMarketCalendarService(MarketClock.for_us_equities(), logger=MagicMock())
+
+    @staticmethod
+    def _et(y, m, d, hh, mm):
+        import pytz
+        from datetime import datetime
+        return pytz.timezone("America/New_York").localize(datetime(y, m, d, hh, mm))
+
+    def test_open_during_regular_session(self):
+        svc = self._real_svc()
+        assert svc.is_regular_session_open(self._et(2026, 12, 11, 10, 0)) is True
+
+    def test_closed_before_open_and_after_close(self):
+        svc = self._real_svc()
+        assert svc.is_regular_session_open(self._et(2026, 12, 11, 9, 29)) is False
+        assert svc.is_regular_session_open(self._et(2026, 12, 11, 16, 1)) is False
+
+    def test_closed_on_weekend_and_holiday(self):
+        svc = self._real_svc()
+        assert svc.is_regular_session_open(self._et(2026, 12, 12, 11, 0)) is False  # 토
+        assert svc.is_regular_session_open(self._et(2026, 12, 25, 11, 0)) is False  # 성탄절
+
+    def test_early_close_day_closes_at_13(self):
+        svc = self._real_svc()
+        assert svc.is_regular_session_open(self._et(2026, 12, 24, 12, 30)) is True
+        assert svc.is_regular_session_open(self._et(2026, 12, 24, 13, 30)) is False

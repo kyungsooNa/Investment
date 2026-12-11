@@ -191,4 +191,87 @@ test("외부 문자열은 HTML 로 해석되지 않는다", async () => {
   assert(window.__pwned2 === undefined, "회귀: 섹터가 스크립트로 해석됨");
 });
 
+/* ── 5분 자동 갱신 (미국 정규장에만) ── */
+
+function marketPayload(items, marketOpen) {
+  return {
+    ok: true,
+    json: async () => ({ rt_cd: "0", msg1: "OK", data: { fx_rate: 1400, items, market_open: marketOpen } }),
+  };
+}
+
+/** setInterval 을 가로채 초기 로드까지 마친 창을 돌려준다. */
+async function makeTimedWindow(initialMarketOpen) {
+  const intervals = [];
+  const urls = [];
+  const dom = new JSDOM(`<!DOCTYPE html><html><body>${SCAFFOLD}</body></html>`, {
+    url: "http://localhost/overseas-ranking",
+    runScripts: "dangerously",
+  });
+  const { window } = dom;
+  applyCommonStubs(window);
+  // jsdom 의 visibilityState 기본값은 'prerender'(= hidden true) 라 보이는 탭으로 맞춘다.
+  Object.defineProperty(window.document, "hidden", { value: false, configurable: true });
+  window.fetchWithTimeout = async (url) => { urls.push(url); return marketPayload([APPLE], initialMarketOpen); };
+  window.setInterval = (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; };
+  window.clearInterval = () => {};
+
+  const script = window.document.createElement("script");
+  script.textContent = readFileSync(PAGE_JS, "utf8");
+  window.document.body.appendChild(script);
+  await flush();
+  await flush();
+  return { window, intervals, urls };
+}
+
+test("페이지 초기화 시 5분 자동 갱신 타이머를 등록한다", async () => {
+  const { intervals } = await makeTimedWindow(true);
+  assert(intervals.some((item) => item.ms === 300000), "회귀: 5분 자동 갱신 타이머가 없음");
+});
+
+test("미국 정규장이면 보고 있던 카테고리를 로딩 표시 없이 다시 받아온다", async () => {
+  const { window, intervals, urls } = await makeTimedWindow(true);
+  await window.loadOverseasRanking("volume");
+  const before = urls.length;
+  let loadingShown = false;
+  window.showLoading = () => { loadingShown = true; };
+
+  await intervals.find((item) => item.ms === 300000).fn();
+
+  assert(urls.length === before + 1, `장중 tick 이 재조회하지 않음 (${urls.length - before}회)`);
+  assert(urls[urls.length - 1].includes("/api/overseas/ranking/volume"), "회귀: 자동 갱신이 카테고리를 바꿈");
+  assert(!loadingShown, "회귀: 자동 갱신마다 로딩 표시로 화면이 깜빡임");
+  assert(window.document.getElementById("overseas-ranking-result").textContent.includes("AAPL"), "갱신 결과가 표시되어야 함");
+});
+
+test("장외·휴장(market_open=false)이면 자동 갱신이 외부 조회를 하지 않는다", async () => {
+  const { window, intervals, urls } = await makeTimedWindow(false);
+  const before = urls.length;
+
+  await intervals.find((item) => item.ms === 300000).fn();
+
+  assert(urls.length === before, "회귀: 장외인데 자동 갱신이 랭킹을 다시 조회함");
+  assert(window.document.getElementById("overseas-ranking-result").textContent.includes("AAPL"), "보고 있던 결과는 유지되어야 함");
+});
+
+test("숨은 탭이면 장중이어도 자동 갱신이 조회하지 않는다", async () => {
+  const { window, intervals, urls } = await makeTimedWindow(true);
+  Object.defineProperty(window.document, "hidden", { value: true, configurable: true });
+  const before = urls.length;
+
+  await intervals.find((item) => item.ms === 300000).fn();
+
+  assert(urls.length === before, "회귀: 안 보는 탭에서 랭킹을 다시 조회함");
+});
+
+test("다른 화면으로 이동하면 자동 갱신이 조회하지 않는다", async () => {
+  const { window, intervals, urls } = await makeTimedWindow(true);
+  window.document.getElementById("section-overseas-ranking").remove();
+  const before = urls.length;
+
+  await intervals.find((item) => item.ms === 300000).fn();
+
+  assert(urls.length === before, "회귀: 화면을 떠났는데 자동 갱신이 계속 조회함");
+});
+
 await run();
