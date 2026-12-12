@@ -44,6 +44,6 @@ call conda activate py310
 call pip install -r requirements.txt
 
 REM 5. 원하는 작업 수행 (예: 파이썬 실행)
-python main.py
+python -m scripts.web_process_supervisor
 
 pause
