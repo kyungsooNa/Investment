@@ -405,6 +405,19 @@ def test_restart_process_spawns_new_then_terminates(monkeypatch):
     assert order == ["spawn", "terminate"]
 
 
+def test_supervised_restart_returns_control_to_supervisor(monkeypatch):
+    from view.web.routes import system
+
+    monkeypatch.setenv("INVESTMENT_WEB_SUPERVISED", "1")
+    monkeypatch.setattr(system, "_spawn_restarted_process", lambda: (_ for _ in ()).throw(AssertionError("duplicate spawn")))
+    actions = []
+    monkeypatch.setattr(system, "_terminate_process", actions.append)
+
+    system._restart_process()
+
+    assert actions == ["restart"]
+
+
 def test_restart_process_keeps_running_when_spawn_fails(monkeypatch):
     """새 프로세스 기동이 실패하면 현재 프로세스를 종료하지 않는다(유일 서버 보존)."""
     from view.web.routes import system

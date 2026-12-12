@@ -14,6 +14,7 @@ from repositories.streaming_stock_repo import StreamingType
 from view.web.api_common import _get_ctx
 import view.web.api_common as api_common
 from config.task_config_loader import load_after_market_delays
+from scripts.web_process_supervisor import write_exit_intent
 
 router = APIRouter()
 
@@ -398,12 +399,17 @@ _GIT_TIMEOUT_SEC = 60
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
-def _terminate_process() -> None:
+def _terminate_process(intent: str = "shutdown") -> None:
     """현재 웹 서버 프로세스를 종료한다.
 
     uvicorn 메인 스레드의 시그널 핸들러를 깨워 종료를 유도한다. Windows 는 os.kill 이
     SIGINT 를 지원하지 않으므로 SIGTERM 으로 대체하고, 둘 다 실패하면 os._exit 로 강제 종료한다.
     """
+    if os.environ.get("INVESTMENT_WEB_SUPERVISED") == "1":
+        try:
+            write_exit_intent(os.getpid(), intent)
+        except OSError:
+            return
     sig = signal.SIGTERM if os.name == "nt" else signal.SIGINT
     try:
         os.kill(os.getpid(), sig)
@@ -451,6 +457,9 @@ def _restart_process() -> None:
     새 프로세스 기동이 실패하면 현재 프로세스를 종료하지 않는다 — 교체 프로세스 없이
     유일한 서버까지 내려가는 것을 막고 수동 재시작을 유도하기 위함이다.
     """
+    if os.environ.get("INVESTMENT_WEB_SUPERVISED") == "1":
+        _terminate_process("restart")
+        return
     try:
         _spawn_restarted_process()
     except Exception:
