@@ -1571,3 +1571,30 @@ tr:hover { background: rgba(0, 0, 0, 0.03); }
     position: relative;
     height: 160px;
 }
+
+/* 업종 대비 밸류에이션 배지 (valuation_badge.js) */
+.valuation-badge {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 6px;
+    border-radius: 8px;
+    font-size: 0.72em;
+    font-weight: 600;
+    line-height: 1.5;
+    vertical-align: middle;
+    border: 1px solid transparent;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.valuation-badge-details {
+    max-width: min(28rem, calc(100vw - 2rem));
+    white-space: pre-line;
+    font-size: 0.875rem;
+    padding: 0.85rem;
+    border: 1px solid #9ca3af;
+    border-radius: 8px;
+}
+.valuation-cheap { background: #e3f6ec; color: #1e8449; }
+.valuation-fair { background: #eef0f3; color: #596275; }
+.valuation-expensive { background: #fdecea; color: #c0392b; }
+.valuation-loss { background: #f4f4f4; color: #8a8f98; border: 1px dashed #c8ccd2; }

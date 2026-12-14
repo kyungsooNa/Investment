@@ -4,12 +4,12 @@
     "sha256": "10cf455d299e0426f41e9e1292c636cee1fe5de28adf9dc037fed2bebe4d4889"
   },
   "css/style.css": {
-    "version": 32,
-    "sha256": "094fc986728019f6eeb0de8be4df4b568c896e3c9bf08931ded68e1fb6d80083"
+    "version": 34,
+    "sha256": "65b76fe35e16920fcdf28171eb61820470d3497f81b774a37635b517b5ce8269"
   },
   "js/autocomplete.js": {
-    "version": 2,
-    "sha256": "7467909c8b56f6f5837142a00de80794522829f7dd2950f54764d690b3ad6e10"
+    "version": 3,
+    "sha256": "c331a8ca98a099064b7ebbc13819f655a78a8725b46a7161810c9127c0ee0269"
   },
   "js/backtest.js": {
     "version": 2,
@@ -108,8 +108,8 @@
     "sha256": "935079cc03841025b3f36fc2087fb14279168cc7b7d05ec0ca955a7ae140815c"
   },
   "js/stock.js": {
-    "version": 18,
-    "sha256": "a9b8341d8ae716a665890164118a3dd9e91dbcd9849c5bf29a2f1aaf79d0fc45"
+    "version": 19,
+    "sha256": "4581ad5cab0de00818b7b0870089f9ce28fe17a7e7db3319d13ed7467e3834e4"
   },
   "js/strategy_reports.js": {
     "version": 3,
@@ -122,6 +122,10 @@
   "js/trade_trends.js": {
     "version": 6,
     "sha256": "53219830d1784cadcf84399ed6c763fcf4b0e8a9328dd0e208cf2684fe51bbea"
+  },
+  "js/valuation_badge.js": {
+    "version": 3,
+    "sha256": "5e2d0a6e1a39f19647ef03bdac8cd9f0eebb5285f7443d646ae3aafaf422078d"
   },
   "js/virtual.js": {
     "version": 6,

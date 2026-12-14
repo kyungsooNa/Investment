@@ -505,6 +505,9 @@ async function searchStock(codeOverride, exchangeOverride) {
         _loadStockDetail(code);
         _loadRsRating(code);
         _loadStage(code);
+        if (typeof ValuationBadge !== 'undefined') {
+            ValuationBadge.attach(document.getElementById('stock-title-area'), data.code || code);
+        }
 
     } catch (e) {
         console.error("Error in searchStock:", e);

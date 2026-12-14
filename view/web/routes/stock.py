@@ -16,6 +16,7 @@ from view.web.bootstrap.startup_health import report_startup_health
 from repositories.streaming_stock_repo import StreamingType
 from services.market_cap_gap_service import MarketCapGapService
 from services.price_subscription_service import SubscriptionPriority
+from services.valuation_label_service import ValuationLabelService
 from view.web.api_common import _get_ctx, _serialize_response, EnvironmentRequest
 import view.web.api_common as api_common
 from view.web.market_mode_utils import enabled_market_modes_of, is_market_enabled, market_mode_of
@@ -157,6 +158,38 @@ async def search_stock_by_name(q: str = ""):
         return {"results": []}
     results = ctx.stock_code_repository.search_by_name(q.strip())
     return {"results": results}
+
+
+_VALUATION_LABELS_MAX_CODES = 100
+
+
+@router.get("/valuation-labels")
+async def get_valuation_labels(codes: str = ""):
+    """국내 종목의 업종 대비 밸류에이션 라벨 일괄 조회.
+
+    자동완성·종목명 배지용. 장마감 스냅샷 기준으로 하루 1회 계산한 값을 재사용한다.
+    """
+    code_list = [c.strip() for c in codes.split(",") if c.strip()]
+    if len(code_list) > _VALUATION_LABELS_MAX_CODES:
+        raise HTTPException(status_code=400, detail=f"codes는 최대 {_VALUATION_LABELS_MAX_CODES}개입니다.")
+    if not code_list:
+        return {"rt_cd": "0", "msg1": "", "data": {}}
+
+    ctx = _get_ctx()
+    service = getattr(ctx, "_valuation_label_service", None)
+    if not isinstance(service, ValuationLabelService):
+        service = ValuationLabelService(
+            ctx.stock_repository,
+            getattr(ctx, "theme_classification_repository", None),
+            logger=ctx.logger,
+        )
+        ctx._valuation_label_service = service
+    try:
+        data = await service.get_labels(code_list)
+    except Exception as exc:
+        ctx.logger.warning(f"밸류에이션 라벨 조회 실패: {exc}")
+        return {"rt_cd": "1", "msg1": "밸류에이션 라벨 조회 실패", "data": {}}
+    return {"rt_cd": "0", "msg1": "", "data": data}
 
 
 @router.get("/stock/{code}/rs_rating")
