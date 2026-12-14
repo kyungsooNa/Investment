@@ -52,8 +52,18 @@ function _rankRate(value) {
     return { color, text: `${sign}${normalized.toFixed(2)}%` };
 }
 
+function _formatRankUpdatedAt(value) {
+    const number = _rankNumber(value);
+    if (number === null || number <= 0) return '최신 업데이트: --';
+    const date = new Date(number * 1000);
+    if (Number.isNaN(date.getTime())) return '최신 업데이트: --';
+    return `최신 업데이트: ${date.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} (KST)`;
+}
+
 function _renderOverseasRanking(div, data, category) {
     const items = Array.isArray(data.items) ? data.items : [];
+    const updatedAt = document.getElementById('overseas-ranking-updated-at');
+    if (updatedAt) updatedAt.textContent = _formatRankUpdatedAt(data.updated_at);
     if (!items.length) {
         div.innerHTML = '<p class="empty">조회 결과가 없습니다.</p>';
         return;

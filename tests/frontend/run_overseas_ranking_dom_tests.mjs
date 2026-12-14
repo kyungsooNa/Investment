@@ -25,6 +25,7 @@ const SCAFFOLD = `
   <button class="btn ranking-limit active" data-limit="30"></button>
   <button class="btn ranking-limit" data-limit="50"></button>
   <button class="btn ranking-limit" data-limit="100"></button>
+  <span id="overseas-ranking-updated-at">최신 업데이트: --</span>
   <div id="overseas-ranking-result"></div>
 </div>
 `;
@@ -56,14 +57,58 @@ async function makeWindow() {
   return window;
 }
 
-function okPayload(items) {
-  return { ok: true, json: async () => ({ rt_cd: "0", msg1: "OK", data: { fx_rate: 1400, items } }) };
+function okPayload(items, updatedAt = 1_800_000_000) {
+  return { ok: true, json: async () => ({ rt_cd: "0", msg1: "OK", data: { fx_rate: 1400, items, updated_at: updatedAt } }) };
 }
 
 const APPLE = {
   rank: 1, symbol: "AAPL", name: "Apple Inc.", sector: "Information Technology",
   price: 200.0, change_rate: 3.456, volume: 12_345_678, trading_value_usd: 2_469_135_600,
 };
+
+test("실제 템플릿에 최신 업데이트 표시 영역이 있다", () => {
+  const template = readFileSync(resolve(import.meta.dirname, "../../view/web/templates/overseas_ranking.html"), "utf8");
+  assert(template.includes('id="overseas-ranking-updated-at"'), "최신 업데이트 표시 영역이 필요함");
+});
+
+test("모든 랭킹에서 서버 스냅샷 시각을 한국 시간으로 표시한다", async () => {
+  const window = await makeWindow();
+  const updatedAt = Date.UTC(2026, 11, 14, 15, 5, 30) / 1000;
+  window.fetchWithTimeout = async () => okPayload([APPLE], updatedAt);
+  const expected = `최신 업데이트: ${new Date(updatedAt * 1000).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} (KST)`;
+  for (const category of ["rise", "fall", "volume", "trading_value"]) {
+    await window.loadOverseasRanking(category);
+    assert(window.document.getElementById("overseas-ranking-updated-at").textContent === expected,
+      `${category}: 서버 갱신 시각이 한국 시간으로 표시되어야 함`);
+  }
+});
+
+test("갱신 시각이 없거나 잘못된 경우 빈 목록에서도 -- 로 표시한다", async () => {
+  const window = await makeWindow();
+  for (const updatedAt of [null, undefined, "", 0, -1, "invalid", 1e20]) {
+    window.fetchWithTimeout = async () => okPayload([APPLE]);
+    await window.loadOverseasRanking("rise");
+    window.fetchWithTimeout = async () => okPayload([], updatedAt === undefined ? null : updatedAt);
+    await window.loadOverseasRanking("rise");
+    assert(window.document.getElementById("overseas-ranking-updated-at").textContent === "최신 업데이트: --",
+      `잘못된 시각 ${updatedAt} 은 -- 로 표시되어야 함`);
+  }
+});
+
+test("자동 갱신 성공 시에만 최신 업데이트 시각을 바꾼다", async () => {
+  const { window, intervals } = await makeTimedWindow(true);
+  const tick = intervals.find((item) => item.ms === 300000).fn;
+  const label = window.document.getElementById("overseas-ranking-updated-at");
+  window.fetchWithTimeout = async () => marketPayload([APPLE], true, 1_800_000_000);
+  await tick();
+  const before = label.textContent;
+  window.fetchWithTimeout = async () => ({ ok: false, status: 503 });
+  await tick();
+  assert(label.textContent === before, "실패한 요청으로 갱신 시각이 바뀌면 안 됨");
+  window.fetchWithTimeout = async () => marketPayload([APPLE], true, 1_800_000_300);
+  await tick();
+  assert(label.textContent !== before, "새 스냅샷의 갱신 시각이 표시되어야 함");
+});
 
 test("랭킹 행을 순위·심볼·섹터·등락률·거래량·거래대금으로 렌더한다", async () => {
   const window = await makeWindow();
@@ -166,14 +211,17 @@ test("늦게 끝난 이전 카테고리 요청이 최신 결과를 덮어쓰지 
   await flush();
   assert(pending.length === 2, "두 요청이 모두 진행되어야 함");
 
-  pending[1].resolve(okPayload([{ ...APPLE, symbol: "NVDA", name: "NVIDIA" }]));
+  pending[1].resolve(okPayload([{ ...APPLE, symbol: "NVDA", name: "NVIDIA" }], 1_800_000_300));
   await second;
+  const latestUpdatedAt = window.document.getElementById("overseas-ranking-updated-at").textContent;
   pending[0].resolve(okPayload([APPLE]));
   await first;
 
   const text = window.document.getElementById("overseas-ranking-result").textContent;
   assert(text.includes("NVDA"), "최신 요청 결과가 표시되어야 함");
   assert(!text.includes("AAPL"), "회귀: 늦게 끝난 이전 요청이 최신 결과를 덮어씀");
+  assert(window.document.getElementById("overseas-ranking-updated-at").textContent === latestUpdatedAt,
+    "늦게 끝난 이전 요청이 갱신 시각을 덮어쓰면 안 됨");
 });
 
 test("외부 문자열은 HTML 로 해석되지 않는다", async () => {
@@ -193,10 +241,10 @@ test("외부 문자열은 HTML 로 해석되지 않는다", async () => {
 
 /* ── 5분 자동 갱신 (미국 정규장에만) ── */
 
-function marketPayload(items, marketOpen) {
+function marketPayload(items, marketOpen, updatedAt = 1_800_000_000) {
   return {
     ok: true,
-    json: async () => ({ rt_cd: "0", msg1: "OK", data: { fx_rate: 1400, items, market_open: marketOpen } }),
+    json: async () => ({ rt_cd: "0", msg1: "OK", data: { fx_rate: 1400, items, market_open: marketOpen, updated_at: updatedAt } }),
   };
 }
 
