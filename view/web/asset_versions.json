@@ -124,8 +124,8 @@
     "sha256": "53219830d1784cadcf84399ed6c763fcf4b0e8a9328dd0e208cf2684fe51bbea"
   },
   "js/valuation_badge.js": {
-    "version": 2,
-    "sha256": "b329e87f0f6a3fb34ba758559c509169746e696e66eb13e966e63f7f7e575e06"
+    "version": 3,
+    "sha256": "5e2d0a6e1a39f19647ef03bdac8cd9f0eebb5285f7443d646ae3aafaf422078d"
   },
   "js/virtual.js": {
     "version": 6,

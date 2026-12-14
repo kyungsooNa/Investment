@@ -22,4 +22,23 @@ test('버전 배지에서 동일한 판정 근거를 마우스와 버튼으로 �
     window.close();
 });
 
+test('오래 열린 화면에서도 다음 조회에 최신 판정 근거를 가져온다', async () => {
+    const { window } = new JSDOM('<body></body>', { runScripts: 'outside-only' });
+    let now = 0;
+    let requests = 0;
+    window.Date.now = () => now;
+    window.fetch = async () => {
+        const trade_date = ++requests === 1 ? '20261214' : '20261215';
+        return { json: async () => ({ rt_cd: '0', data: { '005930': { trade_date } } }) };
+    };
+    const badge = window.eval(script + '\nValuationBadge');
+    assert((await badge.fetchLabels(['005930']))['005930'].trade_date === '20261214', '첫 조회가 저장되어야 함');
+    now = 60_000;
+    await badge.fetchLabels(['005930']);
+    assert(requests === 1, '짧은 간격으로 재검색하면 기존 라벨을 재사용해야 함');
+    now = 600_000;
+    assert((await badge.fetchLabels(['005930']))['005930'].trade_date === '20261215', '오래된 기준일을 계속 표시하면 안 됨');
+    window.close();
+});
+
 await run();

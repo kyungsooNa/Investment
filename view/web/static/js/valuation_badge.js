@@ -1,6 +1,7 @@
 /* view/web/static/js/valuation_badge.js — 국내 종목 업종 대비 밸류에이션 배지 */
 const ValuationBadge = (function () {
-    const _cache = new Map(); // code -> 라벨 정보 | null(라벨 없음)
+    const _cache = new Map();
+    const CACHE_TTL_MS = 5 * 60 * 1000;
     let nextDetailsId = 0;
 
     function _metricLine(name, value, median) {
@@ -53,19 +54,27 @@ const ValuationBadge = (function () {
         return span;
     }
 
-    /** {code: 라벨 정보}. 이미 받은 종목은 다시 요청하지 않는다. 실패 시 배지 없이 조용히 넘어간다. */
+    /** {code: 라벨 정보}. 짧은 간격의 재검색은 캐시를 사용한다. */
     async function fetchLabels(codes) {
-        const missing = codes.filter(function (c) { return c && !_cache.has(c); });
+        const now = Date.now();
+        const missing = [...new Set(codes)].filter(function (c) {
+            return c && (_cache.get(c)?.expiresAt ?? 0) <= now;
+        });
         if (missing.length) {
             try {
                 const res = await fetch('/api/valuation-labels?codes=' + encodeURIComponent(missing.join(',')));
                 const body = await res.json();
                 const data = (body && body.rt_cd === '0' && body.data) || null;
-                if (data) missing.forEach(function (c) { _cache.set(c, data[c] || null); });
+                if (data) missing.forEach(function (c) {
+                    _cache.set(c, { info: data[c] || null, expiresAt: Date.now() + CACHE_TTL_MS });
+                });
             } catch (e) { /* 배지는 부가 정보 — 실패해도 화면을 막지 않는다 */ }
         }
         const out = {};
-        codes.forEach(function (c) { if (_cache.get(c)) out[c] = _cache.get(c); });
+        codes.forEach(function (c) {
+            const entry = _cache.get(c);
+            if (entry?.info && entry.expiresAt > Date.now()) out[c] = entry.info;
+        });
         return out;
     }
 
