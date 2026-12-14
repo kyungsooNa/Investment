@@ -7,6 +7,10 @@
             <p class="small">
                 S&amp;P 500 구성종목 기준입니다. 외국인·기관·개인 수급 랭킹은 KRX 전용 데이터라 미국장에서는 제공되지 않습니다.
             </p>
+            <p class="small">
+                <span id="overseas-ranking-updated-at" aria-live="polite">최신 업데이트: --</span>
+                · 미국 정규장 중 5분마다 자동 갱신
+            </p>
             <div class="form-row">
                 <button class="btn ranking-tab active" data-category="rise" onclick="loadOverseasRanking('rise')">상승률</button>
                 <button class="btn ranking-tab" data-category="fall" onclick="loadOverseasRanking('fall')">하락률</button>
@@ -24,5 +28,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/js/overseas_ranking.js?v=3"></script>
+<script src="/static/js/overseas_ranking.js?v=4"></script>
 {% endblock %}
