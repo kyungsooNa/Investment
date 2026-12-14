@@ -154,6 +154,21 @@ function StockAutocomplete(config) {
                 list.appendChild(li);
             });
             list.style.display = 'block';
+            _attachValuationBadges(results);
+        }
+
+        // 국내 종목만: 업종 대비 저평가/고평가 배지를 비동기로 덧붙인다(해외는 데이터 없음).
+        function _attachValuationBadges(results) {
+            if (valueKey !== 'c' || typeof ValuationBadge === 'undefined') return;
+            const codes = results.map(function (s) { return s.c; });
+            ValuationBadge.fetchLabels(codes).then(function (labels) {
+                if (_rendered !== results) return; // 그 사이 다른 검색어로 다시 그려짐
+                const items = list.querySelectorAll('li');
+                results.forEach(function (s, i) {
+                    const badge = ValuationBadge.create(labels[s.c]);
+                    if (badge && items[i]) items[i].appendChild(badge);
+                });
+            });
         }
 
         function _updateActive() {

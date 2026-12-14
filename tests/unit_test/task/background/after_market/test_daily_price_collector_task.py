@@ -227,14 +227,12 @@ def test_format_dataframe_to_records(task):
 
 @pytest.mark.asyncio
 async def test_save_bulk_to_db_with_progress(task):
-    """DB 일괄 저장 시 배치 단위로 쪼개어 호출하는지 확인"""
-    task.DB_UPSERT_BATCH_SIZE = 2
+    """완료된 스냅샷은 거래일 단위로 한 번에 저장한다."""
     records = [{"code": "1"}, {"code": "2"}, {"code": "3"}]
     
     await task._save_bulk_to_db_with_progress("2025-01-01", records, 0.0)
     
-    # 총 3개, batch_size=2 이므로 2번 호출되어야 함
-    assert task._stock_repo.upsert_daily_snapshot.call_count == 2
+    task._stock_repo.upsert_daily_snapshot.assert_awaited_once_with("2025-01-01", records)
     assert task._progress["processed"] == 3
     assert task._progress["status"] == "DB 저장 중..."
 
@@ -248,8 +246,7 @@ async def test_finish_collection(task):
 @pytest.mark.asyncio
 async def test_collect_via_broker_api(task):
     """Broker API 청크 기반 수집 로직 확인"""
-    task.API_CHUNK_SIZE = 2
-    task.DB_UPSERT_BATCH_SIZE = 2
+    task.API_CHUNK_SIZE = 1
     
     with patch.object(task, '_load_all_stocks', return_value=[("005930", "삼성전자", "KOSPI"), ("000660", "SK하이닉스", "KOSPI")]), \
          patch.object(task, '_fetch_with_retry', new_callable=AsyncMock) as mock_fetch:
@@ -264,8 +261,8 @@ async def test_collect_via_broker_api(task):
         
         # 2개 종목을 API로 호출하므로 _fetch_with_retry는 2번 호출됨
         assert mock_fetch.call_count == 2
-        # batch_size=2 이므로 2개가 채워지거나 루프 종료 시 1번 upsert 호출됨
-        task._stock_repo.upsert_daily_snapshot.assert_called_once()
+        task._stock_repo.upsert_daily_snapshot.assert_awaited_once()
+        assert len(task._stock_repo.upsert_daily_snapshot.await_args.args[1]) == 2
         assert task._progress["status"] == "증권사 API 수집 중 (Fallback)..."
 
 # ── 추가된 Coverage 보완용 테스트 케이스 ────────────────────────────────────────
@@ -528,10 +525,9 @@ async def test_try_collect_via_fdr_executes_sync_fetch_and_rename(task):
 
 
 @pytest.mark.asyncio
-async def test_collect_via_broker_api_skips_sleep_for_cache_hits_and_flushes_tail(task):
+async def test_collect_via_broker_api_skips_sleep_for_cache_hits_and_saves_snapshot(task):
     """모든 응답이 캐시 히트면 sleep을 건너뛰고 마지막 잔여 버퍼를 저장하는지 확인"""
     task.API_CHUNK_SIZE = 1
-    task.DB_UPSERT_BATCH_SIZE = 5
     cached_resp = ResCommonResponse(
         rt_cd="0",
         msg1="",
@@ -566,7 +562,6 @@ async def test_collect_via_broker_api_skips_sleep_for_cache_hits_and_flushes_tai
 async def test_collect_via_broker_api_handles_exception_response(task):
     """gather 결과에 예외 객체가 포함되어도 나머지 레코드는 저장하는지 확인"""
     task.API_CHUNK_SIZE = 2
-    task.DB_UPSERT_BATCH_SIZE = 10
     success_resp = ResCommonResponse(
         rt_cd="0",
         msg1="",

@@ -43,7 +43,6 @@ class DailyPriceCollectorTask(AfterMarketTask):
 
     API_CHUNK_SIZE = 8
     CHUNK_SLEEP_SEC = 1.1
-    DB_UPSERT_BATCH_SIZE = 500
     # 검증의 견고성을 위해 시장 대표성을 띄는 다수 종목(삼성전자, SK하이닉스, NAVER, 현대차, 셀트리온) 지정
     CANARY_STOCKS = ["005930", "000660", "035420", "005380", "068270"]
 
@@ -329,7 +328,6 @@ class DailyPriceCollectorTask(AfterMarketTask):
         self._progress["status"] = "증권사 API 수집 중 (Fallback)..."
         
         collected_records: List[Dict] = []
-        db_upsert_buffer: List[Dict] = []
         processed = 0
 
         for chunk in _chunked(all_stocks, self.API_CHUNK_SIZE):
@@ -341,25 +339,15 @@ class DailyPriceCollectorTask(AfterMarketTask):
             responses = await asyncio.gather(*tasks, return_exceptions=True)
 
             # 2. 응답 데이터 추출 및 버퍼에 담기
-            batch_records = []
             for (code, name, market), resp in zip(chunk, responses):
                 if isinstance(resp, Exception):
                     continue
                 record = self._extract_broker_api_record(code, name, market, resp)
                 if record:
-                    batch_records.append(record)
-
-            if batch_records:
-                db_upsert_buffer.extend(batch_records)
-                collected_records.extend(batch_records)
-
-            # 3. DB 배치 저장 (500개 도달 시)
-            if len(db_upsert_buffer) >= self.DB_UPSERT_BATCH_SIZE:
-                await self._stock_repo.upsert_daily_snapshot(target_date, db_upsert_buffer)
-                db_upsert_buffer.clear()
+                    collected_records.append(record)
 
             # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-            # 4. ★ 핵심: 매 청크(8개)마다 진행률 즉시 업데이트
+            # 3. 매 청크마다 진행률 즉시 업데이트
             # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
             processed += len(chunk)
             elapsed = time.time() - start_time
@@ -381,9 +369,9 @@ class DailyPriceCollectorTask(AfterMarketTask):
             if not all(getattr(r, '_cache_hit', False) for r in responses if not isinstance(r, Exception)):
                 await asyncio.sleep(self.CHUNK_SLEEP_SEC)
 
-        # 루프 종료 후 남은 버퍼 최종 저장
-        if db_upsert_buffer:
-            await self._stock_repo.upsert_daily_snapshot(target_date, db_upsert_buffer)
+        # 같은 거래일의 일부 종목만 조회 화면에 노출되지 않도록 한 번에 저장한다.
+        if collected_records:
+            await self._stock_repo.upsert_daily_snapshot(target_date, collected_records)
 
     # ── 4. 완료 처리 헬퍼 ─────────────────────────────────────────
 
@@ -677,30 +665,15 @@ class DailyPriceCollectorTask(AfterMarketTask):
         return records
     
     async def _save_bulk_to_db_with_progress(self, target_date: str, records: List[Dict], start_time: float) -> None:
-        """크롤링된 전체 레코드를 DB에 Batch 단위로 저장하며 진행률을 업데이트한다."""
+        """크롤링된 전체 레코드를 거래일 단위로 저장하고 진행률을 업데이트한다."""
         total_records = len(records)
         if total_records == 0:
             return
 
-        # 필터링 후의 실제 유효 레코드 수로 전체 모수(total) 보정
-        self._progress["total"] = total_records
-        processed = 0
-
-        for i in range(0, total_records, self.DB_UPSERT_BATCH_SIZE):
-            batch = records[i:i + self.DB_UPSERT_BATCH_SIZE]
-            
-            # DB 저장
-            await self._stock_repo.upsert_daily_snapshot(target_date, batch)
-            
-            # 진행률 업데이트
-            processed += len(batch)
-            elapsed = time.time() - start_time
-            self._progress.update({
-                "processed": processed,
-                "collected": processed,
-                "elapsed": round(elapsed, 1),
-                "status": "DB 저장 중..."
-            })
-            
-            # 다른 비동기 태스크(API 응답 등)가 블로킹되지 않도록 제어권 양보
-            await asyncio.sleep(0.01)
+        self._progress.update({"total": total_records, "status": "DB 저장 중..."})
+        await self._stock_repo.upsert_daily_snapshot(target_date, records)
+        self._progress.update({
+            "processed": total_records,
+            "collected": total_records,
+            "elapsed": round(time.time() - start_time, 1),
+        })

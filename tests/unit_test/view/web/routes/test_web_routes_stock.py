@@ -1199,3 +1199,55 @@ def test_get_premarket_direction_without_service(web_client, mock_web_ctx):
 
     assert body["rt_cd"] == "1"
     assert body["data"] is None
+
+
+def _setup_valuation_data(mock_web_ctx):
+    rows = [
+        {"code": f"00000{i}", "per": per, "pbr": pbr, "eps": 100.0}
+        for i, (per, pbr) in enumerate(zip([5, 10, 15, 20, 25, 30], [0.5, 1, 1.5, 2, 2.5, 3]))
+    ]
+    mock_web_ctx.stock_repository.get_latest_trade_date = AsyncMock(return_value="20261214")
+    mock_web_ctx.stock_repository.get_all_daily_snapshots = AsyncMock(return_value=rows)
+    mock_web_ctx.theme_classification_repository.get_code_category_map = AsyncMock(
+        return_value={r["code"]: "화학" for r in rows}
+    )
+
+
+def test_get_valuation_labels_returns_requested_codes(web_client, mock_web_ctx):
+    """GET /api/valuation-labels — 요청한 종목의 업종 대비 라벨만 돌려준다."""
+    _setup_valuation_data(mock_web_ctx)
+
+    response = web_client.get("/api/valuation-labels?codes=000000,000005,999999")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["rt_cd"] == "0"
+    assert set(body["data"]) == {"000000", "000005"}
+    assert body["data"]["000000"]["text"] == "업종 대비 낮음"
+    assert body["data"]["000000"]["rule_version"] == 1
+    assert body["data"]["000005"]["text"] == "업종 대비 높음"
+
+
+def test_get_valuation_labels_reuses_service_between_requests(web_client, mock_web_ctx):
+    """거래일이 같으면 스냅샷을 다시 읽지 않는다(자동완성 타이핑마다 전종목 재계산 방지)."""
+    _setup_valuation_data(mock_web_ctx)
+
+    web_client.get("/api/valuation-labels?codes=000000")
+    web_client.get("/api/valuation-labels?codes=000001")
+
+    assert mock_web_ctx.stock_repository.get_all_daily_snapshots.await_count == 1
+
+
+def test_get_valuation_labels_rejects_too_many_codes(web_client, mock_web_ctx):
+    codes = ",".join(f"{i:06d}" for i in range(101))
+
+    response = web_client.get(f"/api/valuation-labels?codes={codes}")
+
+    assert response.status_code == 400
+
+
+def test_get_valuation_labels_empty_codes(web_client, mock_web_ctx):
+    response = web_client.get("/api/valuation-labels?codes=")
+
+    assert response.status_code == 200
+    assert response.json()["data"] == {}
