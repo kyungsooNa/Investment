@@ -1091,4 +1091,29 @@ test("미국장 즐겨찾기 종목명 칸에 섹터 대비 밸류에이션 배�
     "그린 표에 해외 배지를 붙여야 함");
 });
 
+test("미국주식 잔고 종목명 칸에 섹터 대비 밸류에이션 배지를 요청한다", async () => {
+  const window = makeWindow();
+  window.fetchWithTimeout = async (url) => {
+    if (url.includes("/api/market-mode")) {
+      return { ok: true, json: async () => ({ enabled_market_modes: ["overseas_us"] }) };
+    }
+    if (url.includes("/api/overseas/balance")) {
+      return { ok: true, json: async () => ({ rt_cd: "0", data: { output1: [
+        { ovrs_pdno: "MSFT", ovrs_item_name: "Microsoft", ovrs_cblc_qty: "2", now_pric2: "410.1" },
+      ] } }) };
+    }
+    return { ok: false, json: async () => ({}) };
+  };
+  const attached = [];
+  window.ValuationBadge = { attachToRows: (el, market) => { attached.push({ el, market }); } };
+
+  await window.loadOverseasBalance();
+
+  const result = window.document.getElementById("overseas-balance-result");
+  const cell = result.querySelector('td[data-valuation-code="MSFT"]');
+  assert(cell && cell.textContent.includes("Microsoft"), "종목명 칸에 심볼 표시가 있어야 함");
+  assert(attached.length === 1 && attached[0].el === result && attached[0].market === "overseas",
+    "그린 잔고 표에 해외 배지를 붙여야 함");
+});
+
 await run();
