@@ -220,7 +220,7 @@ def _heatmap_period_change_rate(row: dict, closes: dict):
 
 async def _domestic_industry_map(ctx) -> dict:
     """{종목코드: 업종명}. 분류는 장마감 배치가 하루 1회 갱신하는 정적 데이터라 캐시한다."""
-    repo = getattr(ctx, "stock_classification_repository", None)
+    repo = getattr(ctx, "theme_classification_repository", None)
     if repo is None:
         return {}
 
