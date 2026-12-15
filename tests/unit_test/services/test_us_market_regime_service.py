@@ -4,7 +4,7 @@
 해외 지수 TR 이 없어 프록시 ETF(QQQ) 일봉으로 같은 MA 추세 로직을 돌린다.
 """
 import pytest
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytz
@@ -27,6 +27,14 @@ def _bars(closes, start_day=1):
         {"date": f"202606{start_day + i:02d}", "open": c, "high": c, "low": c, "close": c, "volume": 1000}
         for i, c in enumerate(closes)
     ]
+
+
+def _dated_bars(closes, last_date):
+    rows = _bars(closes)
+    first_date = last_date - timedelta(days=len(rows) - 1)
+    for index, row in enumerate(rows):
+        row["date"] = (first_date + timedelta(days=index)).strftime("%Y%m%d")
+    return rows
 
 
 def _svc(closes=None, *, calendar=None, notification_service=None, now=None, rows=None):
@@ -168,12 +176,71 @@ async def test_classify_is_cached_per_us_date():
     assert sqs.get_recent_daily_ohlcv.await_count == 1
 
 
+@pytest.mark.asyncio
+async def test_stale_qqq_bar_blocks_us_entry_during_session():
+    calendar = MagicMock()
+    calendar.is_trading_day.return_value = True
+    calendar.get_close_time_str.return_value = "16:00"
+    service, _, _ = _svc(
+        calendar=calendar,
+        now=NY.localize(datetime(2026, 6, 30, 10, 0)),
+        rows=_dated_bars([100.0 + i for i in range(30)], datetime(2026, 6, 26)),
+    )
+
+    snap = await service.classify("US")
+
+    assert snap.is_rising is False
+    assert snap.data_date == "20260626"
+    assert "stale" in snap.fail_detail
+
+
+@pytest.mark.asyncio
+async def test_us_regime_refetches_after_close_on_same_market_date():
+    calendar = MagicMock()
+    calendar.is_trading_day.return_value = True
+    calendar.get_close_time_str.return_value = "16:00"
+    service, sqs, clock = _svc(
+        calendar=calendar,
+        now=NY.localize(datetime(2026, 6, 30, 10, 0)),
+        rows=_dated_bars([100.0 + i for i in range(30)], datetime(2026, 6, 29)),
+    )
+    first = await service.classify("US")
+    assert first.is_rising is True
+
+    clock.get_current_kst_time.return_value = NY.localize(datetime(2026, 6, 30, 20, 0))
+    sqs.get_recent_daily_ohlcv.return_value = _ok(
+        _dated_bars([101.0 + i for i in range(30)], datetime(2026, 6, 30))
+    )
+    second = await service.classify("US")
+
+    assert sqs.get_recent_daily_ohlcv.await_count == 2
+    assert second.data_date == "20260630"
+
+
+@pytest.mark.asyncio
+async def test_us_regime_uses_early_close_for_data_freshness():
+    calendar = MagicMock()
+    calendar.is_trading_day.return_value = True
+    calendar.get_close_time_str.return_value = "13:00"
+    service, _, _ = _svc(
+        calendar=calendar,
+        now=NY.localize(datetime(2026, 7, 3, 14, 0)),
+        rows=_dated_bars([100.0 + i for i in range(30)], datetime(2026, 7, 2)),
+    )
+
+    snap = await service.classify("US")
+
+    assert snap.is_rising is False
+    assert "20260703" in snap.fail_detail
+
+
 # ── 미국 거래일 계산 ─────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 async def test_previous_trading_day_skips_us_holiday():
     """장중/개장 전 조회는 전 거래일까지만 본다 — 미국 휴장일을 건너뛰어야 한다."""
     calendar = MagicMock()
+    calendar.get_close_time_str.return_value = "16:00"
     # 7/3(금)은 조기폐장이지만 거래일, 7/4(토)·7/5(일)은 휴장 가정
     calendar.is_trading_day.side_effect = lambda ds: ds not in {"20260705", "20260704"}
 
@@ -191,6 +258,7 @@ async def test_previous_trading_day_skips_us_holiday():
 async def test_after_close_uses_today_as_end_date():
     """정규장 마감 후에는 당일 봉이 확정이므로 당일을 end_date 로 쓴다."""
     calendar = MagicMock()
+    calendar.get_close_time_str.return_value = "16:00"
     calendar.is_trading_day.return_value = True
     now = NY.localize(datetime(2026, 6, 30, 20, 0))
     service, sqs, clock = _svc([100.0 + i for i in range(30)], calendar=calendar, now=now)
