@@ -164,3 +164,17 @@ async def test_service_without_snapshot_returns_empty():
     service, _, _ = _service([], {}, trade_date=None)
 
     assert await service.get_labels(["S0"]) == {}
+
+
+def test_custom_pbr_only_industries_for_us_sectors():
+    """미국장은 GICS 섹터명을 쓰므로 PBR 전용 업종 목록을 호출자가 넘긴다."""
+    rows = [_row(f"F{i}", per, pbr) for i, (per, pbr) in
+            enumerate(zip([30, 25, 20, 15, 10, 5], [0.2, 0.4, 0.6, 0.8, 1.0, 1.2]))]
+    industry = {r["code"]: "Financials" for r in rows}
+
+    labels = build_valuation_labels(
+        rows, industry, trade_date="20261214", pbr_only_industries={"Financials"}
+    )
+
+    assert labels["F0"]["metric_basis"] == "PBR"
+    assert labels["F0"]["label"] == "cheap"

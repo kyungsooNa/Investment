@@ -54,34 +54,42 @@ const ValuationBadge = (function () {
         return span;
     }
 
-    /** {code: 라벨 정보}. 짧은 간격의 재검색은 캐시를 사용한다. */
-    async function fetchLabels(codes) {
+    // 국내는 종목코드, 미국장은 심볼(S&P 500 섹터 대비)로 API 가 다르다.
+    const _ENDPOINTS = {
+        domestic: '/api/valuation-labels?codes=',
+        overseas: '/api/overseas/valuation-labels?symbols=',
+    };
+
+    /** {code: 라벨 정보}. 짧은 간격의 재검색은 캐시를 사용한다. market: 'domestic'(기본) | 'overseas' */
+    async function fetchLabels(codes, market) {
+        const kind = market === 'overseas' ? 'overseas' : 'domestic';
+        const key = function (c) { return kind + ':' + c; };
         const now = Date.now();
         const missing = [...new Set(codes)].filter(function (c) {
-            return c && (_cache.get(c)?.expiresAt ?? 0) <= now;
+            return c && (_cache.get(key(c))?.expiresAt ?? 0) <= now;
         });
         if (missing.length) {
             try {
-                const res = await fetch('/api/valuation-labels?codes=' + encodeURIComponent(missing.join(',')));
+                const res = await fetch(_ENDPOINTS[kind] + encodeURIComponent(missing.join(',')));
                 const body = await res.json();
                 const data = (body && body.rt_cd === '0' && body.data) || null;
                 if (data) missing.forEach(function (c) {
-                    _cache.set(c, { info: data[c] || null, expiresAt: Date.now() + CACHE_TTL_MS });
+                    _cache.set(key(c), { info: data[c] || null, expiresAt: Date.now() + CACHE_TTL_MS });
                 });
             } catch (e) { /* 배지는 부가 정보 — 실패해도 화면을 막지 않는다 */ }
         }
         const out = {};
         codes.forEach(function (c) {
-            const entry = _cache.get(c);
+            const entry = _cache.get(key(c));
             if (entry?.info && entry.expiresAt > Date.now()) out[c] = entry.info;
         });
         return out;
     }
 
     /** el 끝에 code 의 배지를 붙인다(기존 배지는 교체). */
-    async function attach(el, code) {
+    async function attach(el, code, market) {
         if (!el || !code) return;
-        const labels = await fetchLabels([code]);
+        const labels = await fetchLabels([code], market);
         const badge = create(labels[code]);
         if (!badge || !el.isConnected) return;
         el.querySelectorAll('.valuation-badge-wrap').forEach(function (b) { b.remove(); });

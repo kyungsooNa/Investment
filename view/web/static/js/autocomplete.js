@@ -157,15 +157,16 @@ function StockAutocomplete(config) {
             _attachValuationBadges(results);
         }
 
-        // 국내 종목만: 업종 대비 저평가/고평가 배지를 비동기로 덧붙인다(해외는 데이터 없음).
+        // 업종(미국장은 S&P 500 섹터) 대비 밸류에이션 배지를 비동기로 덧붙인다.
         function _attachValuationBadges(results) {
-            if (valueKey !== 'c' || typeof ValuationBadge === 'undefined') return;
-            const codes = results.map(function (s) { return s.c; });
-            ValuationBadge.fetchLabels(codes).then(function (labels) {
+            if ((valueKey !== 'c' && valueKey !== 's') || typeof ValuationBadge === 'undefined') return;
+            const market = valueKey === 's' ? 'overseas' : 'domestic';
+            const codes = results.map(function (s) { return s[valueKey]; });
+            ValuationBadge.fetchLabels(codes, market).then(function (labels) {
                 if (_rendered !== results) return; // 그 사이 다른 검색어로 다시 그려짐
                 const items = list.querySelectorAll('li');
                 results.forEach(function (s, i) {
-                    const badge = ValuationBadge.create(labels[s.c]);
+                    const badge = ValuationBadge.create(labels[s[valueKey]]);
                     if (badge && items[i]) items[i].appendChild(badge);
                 });
             });

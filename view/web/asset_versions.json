@@ -8,8 +8,8 @@
     "sha256": "65b76fe35e16920fcdf28171eb61820470d3497f81b774a37635b517b5ce8269"
   },
   "js/autocomplete.js": {
-    "version": 3,
-    "sha256": "c331a8ca98a099064b7ebbc13819f655a78a8725b46a7161810c9127c0ee0269"
+    "version": 4,
+    "sha256": "a3ca5d105475ddf4038726373136da05c687beec986f4da6c527d44a4e54d7c4"
   },
   "js/backtest.js": {
     "version": 2,
@@ -84,8 +84,8 @@
     "sha256": "1e3e177fa215652705658f16a466906f4eb5977fd38a436dc7f4ad9922391df9"
   },
   "js/overseas_stock.js": {
-    "version": 4,
-    "sha256": "d2f5c6493950fdcef3dc4221a55100d713155aa438a9f791ac93f6a35905e01b"
+    "version": 5,
+    "sha256": "b9610aea988c14e5f57952cf06c5ff56ef03dae4fc8b5d81c465ba3403700f72"
   },
   "js/pagination.js": {
     "version": 1,
@@ -124,8 +124,8 @@
     "sha256": "53219830d1784cadcf84399ed6c763fcf4b0e8a9328dd0e208cf2684fe51bbea"
   },
   "js/valuation_badge.js": {
-    "version": 3,
-    "sha256": "5e2d0a6e1a39f19647ef03bdac8cd9f0eebb5285f7443d646ae3aafaf422078d"
+    "version": 4,
+    "sha256": "f477c03e82da6c1118b01b6383b5faaeeae9a027ee6051b32d423905b3be2d81"
   },
   "js/virtual.js": {
     "version": 6,

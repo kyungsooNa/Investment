@@ -41,4 +41,61 @@ test('오래 열린 화면에서도 다음 조회에 최신 판정 근거를 가
     window.close();
 });
 
+const autocompleteScript = readFileSync(new URL('../../view/web/static/js/autocomplete.js', import.meta.url), 'utf8');
+const overseasStockScript = readFileSync(new URL('../../view/web/static/js/overseas_stock.js', import.meta.url), 'utf8');
+
+test('미국장 심볼은 해외 라벨 API로 따로 조회하고 국내 캐시와 섞지 않는다', async () => {
+    const { window } = new JSDOM('<body></body>', { runScripts: 'outside-only' });
+    const urls = [];
+    window.fetch = async (url) => {
+        urls.push(url);
+        return { json: async () => ({ rt_cd: '0', data: { AAPL: { label: 'expensive', industry: 'Information Technology' } } }) };
+    };
+    const badge = window.eval(script + '\nValuationBadge');
+    const labels = await badge.fetchLabels(['AAPL'], 'overseas');
+    assert(urls[0] === '/api/overseas/valuation-labels?symbols=AAPL', `해외 API 경로가 아님: ${urls[0]}`);
+    assert(labels.AAPL?.industry === 'Information Technology', '해외 라벨을 돌려줘야 함');
+    await badge.fetchLabels(['AAPL']);
+    assert(urls[1]?.startsWith('/api/valuation-labels?codes='), '국내 조회가 해외 캐시를 재사용하면 안 됨');
+    window.close();
+});
+
+test('해외 자동완성 결과에 섹터 대비 배지를 붙인다', async () => {
+    const { window } = new JSDOM('<body><input id="q"><ul id="list"></ul></body>', { runScripts: 'outside-only' });
+    window.fetch = async (url) => ({
+        json: async () => ({ rt_cd: '0', data: url.includes('/api/overseas/') ? { AAPL: { label: 'expensive', text: '업종 대비 높음', rule_version: 1 } } : {} }),
+    });
+    window.eval(script + '\n' + autocompleteScript + `
+        StockAutocomplete({ inputId: 'q', listId: 'list', valueKey: 's', onSelect: () => {},
+            getInitial: () => [{ s: 'AAPL', n: 'Apple Inc', e: 'NASD' }], searchImpl: _overseasStockSearch,
+            formatItem: (s) => s.s + ' — ' + s.n });`);
+    // 자동완성 초기화는 DOMContentLoaded 이후라 한 틱 기다린다.
+    await new Promise((r) => setTimeout(r, 0));
+    const input = window.document.getElementById('q');
+    input.value = 'AAP';
+    input.dispatchEvent(new window.Event('input'));
+    await new Promise((r) => setTimeout(r, 0));
+    const button = window.document.querySelector('#list li .valuation-badge');
+    assert(button?.textContent === '업종 대비 높음 · v1', '해외 자동완성 항목에 배지가 붙어야 함');
+    window.close();
+});
+
+test('해외 종목 상세 제목 옆에 배지를 붙인다', async () => {
+    const { window } = new JSDOM('<body><div id="r"></div></body>', { runScripts: 'outside-only' });
+    window.escapeHtml = (v) => String(v ?? '');
+    let requested = null;
+    window.fetch = async (url) => {
+        requested = url;
+        return { json: async () => ({ rt_cd: '0', data: { LLY: { label: 'fair', text: '업종 대비 중간', rule_version: 1 } } }) };
+    };
+    window.eval(script + '\n' + overseasStockScript + `
+        _renderOverseasStockCard(document.getElementById('r'), { symbol: 'LLY', exchange: 'NYSE', price: 1, change_rate: 0 }, 'LLY', 'NYSE');`);
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    assert(requested === '/api/overseas/valuation-labels?symbols=LLY', `상세 화면이 해외 라벨을 요청하지 않음: ${requested}`);
+    const button = window.document.querySelector('#r .stock-title .valuation-badge');
+    assert(button?.textContent === '업종 대비 중간 · v1', '상세 제목 옆에 배지가 붙어야 함');
+    window.close();
+});
+
 await run();

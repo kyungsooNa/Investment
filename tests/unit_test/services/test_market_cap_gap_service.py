@@ -1065,3 +1065,21 @@ def test_build_default_uses_yahoo_and_pykrx_providers():
 
     assert isinstance(service._us_provider, YahooUsMarketCapProvider)
     assert isinstance(service._korean_provider, PykrxKoreanMarketCapProvider)
+
+
+def test_to_snapshot_reads_trailing_valuation_fields():
+    """미국장 밸류에이션 라벨용: 같은 quote 응답의 PER·PBR·EPS 를 스냅샷에 싣는다."""
+    snap = YahooUsMarketCapProvider._to_snapshot({
+        "symbol": "intc", "regularMarketPrice": 30.0,
+        "trailingPE": None, "priceToBook": 2.4, "epsTrailingTwelveMonths": -2.35,
+    })
+
+    assert snap.trailing_pe is None
+    assert snap.price_to_book == pytest.approx(2.4)
+    assert snap.eps_ttm == pytest.approx(-2.35)
+
+
+def test_to_snapshot_without_valuation_fields_keeps_none():
+    snap = YahooUsMarketCapProvider._to_snapshot({"symbol": "AAPL", "regularMarketPrice": 200.0})
+
+    assert (snap.trailing_pe, snap.price_to_book, snap.eps_ttm) == (None, None, None)
