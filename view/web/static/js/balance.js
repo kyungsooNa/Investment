@@ -95,7 +95,7 @@ function renderBalanceTable() {
             const colorClass = profit > 0 ? 'text-red' : (profit < 0 ? 'text-blue' : '');
             html += `
                 <tr>
-                    <td><a href="/stock?code=${s.pdno}" target="_blank" class="stock-link">${s.prdt_name}</a><br><small>(${s.pdno})</small></td>
+                    <td data-valuation-code="${s.pdno}"><a href="/stock?code=${s.pdno}" target="_blank" class="stock-link">${s.prdt_name}</a><br><small>(${s.pdno})</small></td>
                     <td>${s.hldg_qty}</td>
                     <td>${parseInt(s.pchs_avg_pric).toLocaleString()}</td>
                     <td>${parseInt(s.prpr).toLocaleString()}</td>
@@ -106,6 +106,7 @@ function renderBalanceTable() {
     }
     html += `</tbody></table></div>`;
     div.innerHTML = html;
+    if (typeof ValuationBadge !== 'undefined') ValuationBadge.attachToRows(div, 'domestic');
 }
 
 function sortBalance(key) {

@@ -16,8 +16,8 @@
     "sha256": "ebb6b8afdc5b144406dcdb83d7d839c8b071ca6b00952b95f5bf2d2022411332"
   },
   "js/balance.js": {
-    "version": 2,
-    "sha256": "45bfd050d416ef50583a601d654e94aa0016f23c64b1e96fbec7878c57cb747b"
+    "version": 3,
+    "sha256": "789168795e73ca32b8a0f6fd613a3f98d0442087bab2bf4a91c70cbf6e0c273d"
   },
   "js/candle_chart.js": {
     "version": 6,
@@ -68,8 +68,8 @@
     "sha256": "359789ee25619c02c06c8cda0649926bc2ab46bfdb91cfdac500c221c645ccea"
   },
   "js/overseas.js": {
-    "version": 15,
-    "sha256": "a9069575e9654df4538722ad4dd2261d2a309f0a2856f4f22ab808ed05aa5c54"
+    "version": 16,
+    "sha256": "85ec9681f4faceb126f11da09bd41d8e198ad06b5a57308688b30006689259f5"
   },
   "js/overseas_autocomplete.js": {
     "version": 3,
