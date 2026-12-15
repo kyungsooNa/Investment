@@ -133,6 +133,9 @@ function _renderOverseasStockCard(resultDiv, data, symbol, exchange) {
             </div>
         </div>
     `;
+    if (typeof ValuationBadge !== 'undefined') {
+        ValuationBadge.attach(resultDiv.querySelector('.stock-title'), String(data.symbol || symbol).toUpperCase(), 'overseas');
+    }
 }
 
 async function searchOverseasStock(symbolOverride, exchangeOverride) {

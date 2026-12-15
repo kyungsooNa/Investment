@@ -344,3 +344,44 @@ async def test_reconcile_without_service_returns_503(web_client, mock_web_ctx):
         )
 
         assert response.status_code == 503
+
+
+async def test_overseas_valuation_labels_returns_requested_symbols(web_client, mock_web_ctx):
+    """GET /api/overseas/valuation-labels — 섹터 대비 라벨을 심볼별로 돌려준다."""
+    with patch("view.web.routes.overseas_market._get_ctx", return_value=mock_web_ctx):
+        _enable_overseas(mock_web_ctx)
+        mock_web_ctx.overseas_market_stats_service = MagicMock()
+        mock_web_ctx.overseas_market_stats_service.get_valuation_labels = AsyncMock(
+            return_value={"AAPL": {"label": "expensive", "text": "업종 대비 높음"}}
+        )
+
+        response = web_client.get("/api/overseas/valuation-labels?symbols=aapl,%20LLY")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["rt_cd"] == "0"
+        assert body["data"]["AAPL"]["label"] == "expensive"
+        mock_web_ctx.overseas_market_stats_service.get_valuation_labels.assert_awaited_once_with(["AAPL", "LLY"])
+
+
+async def test_overseas_valuation_labels_rejects_too_many_symbols(web_client, mock_web_ctx):
+    with patch("view.web.routes.overseas_market._get_ctx", return_value=mock_web_ctx):
+        _enable_overseas(mock_web_ctx)
+        symbols = ",".join(f"S{i}" for i in range(101))
+
+        response = web_client.get(f"/api/overseas/valuation-labels?symbols={symbols}")
+
+        assert response.status_code == 400
+
+
+async def test_overseas_valuation_labels_failure_returns_empty(web_client, mock_web_ctx):
+    """라벨은 부가 정보 — 스냅샷 실패 시 500 대신 빈 결과로 응답한다."""
+    with patch("view.web.routes.overseas_market._get_ctx", return_value=mock_web_ctx):
+        _enable_overseas(mock_web_ctx)
+        mock_web_ctx.overseas_market_stats_service = MagicMock()
+        mock_web_ctx.overseas_market_stats_service.get_valuation_labels = AsyncMock(side_effect=RuntimeError("yahoo"))
+
+        response = web_client.get("/api/overseas/valuation-labels?symbols=AAPL")
+
+        assert response.status_code == 200
+        assert response.json() == {"rt_cd": "1", "msg1": "미국주식 밸류에이션 라벨 조회 실패", "data": {}}

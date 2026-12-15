@@ -27,6 +27,28 @@ def _require_overseas(ctx, what: str):
     return service
 
 
+_VALUATION_LABELS_MAX_SYMBOLS = 100
+
+
+@router.get("/overseas/valuation-labels")
+async def get_overseas_valuation_labels(symbols: str = ""):
+    """S&P 500 종목의 GICS 섹터 대비 밸류에이션 라벨 일괄 조회 (자동완성·종목명 배지용)."""
+    wanted = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+    if len(wanted) > _VALUATION_LABELS_MAX_SYMBOLS:
+        raise HTTPException(status_code=400, detail=f"symbols는 최대 {_VALUATION_LABELS_MAX_SYMBOLS}개입니다.")
+    if not wanted:
+        return {"rt_cd": "0", "msg1": "", "data": {}}
+
+    ctx = _get_ctx()
+    service = _require_overseas(ctx, "미국주식 밸류에이션 라벨")
+    try:
+        data = await asyncio.wait_for(service.get_valuation_labels(wanted), timeout=30.0)
+    except Exception as exc:
+        ctx.logger.warning(f"[overseas_market] 미국주식 밸류에이션 라벨 조회 실패: {exc}")
+        return {"rt_cd": "1", "msg1": "미국주식 밸류에이션 라벨 조회 실패", "data": {}}
+    return {"rt_cd": "0", "msg1": "", "data": data}
+
+
 @router.get("/overseas/top-market-cap")
 async def get_overseas_top_market_cap(
     response: Response,

@@ -11,7 +11,12 @@ Yahoo batch quote(`YahooUsMarketCapProvider`)로 유니버스 전체 스냅샷�
 import asyncio
 import logging
 import time
-from typing import Optional
+from datetime import datetime
+from typing import Iterable, Optional
+
+import pytz
+
+from services.valuation_label_service import build_valuation_labels
 
 # 국내 랭킹의 외국인·기관·개인 수급은 KRX 전용 데이터라 미국장에서는 만들 수 없다.
 # Yahoo 스냅샷 한 건에서 유도 가능한 4종만 제공한다.
@@ -23,6 +28,10 @@ _RANKING_SORTS = {
     "volume": (lambda snap: snap.volume, True),
     "trading_value": (lambda snap: snap.price * snap.volume, True),
 }
+
+# 미국장 밸류에이션 라벨에서 PER 대신 PBR 로 판정하는 GICS 섹터.
+US_PBR_ONLY_SECTORS = frozenset({"Financials"})
+_US_EASTERN = pytz.timezone("America/New_York")
 
 
 class OverseasMarketStatsService:
@@ -56,6 +65,8 @@ class OverseasMarketStatsService:
         self._updated_at: Optional[float] = None
         self._snapshots: list = []
         self._fx_rate: Optional[float] = None
+        self._labels_for: Optional[float] = None
+        self._labels: dict = {}
 
     def _get_universe(self):
         if self._universe is not None or self._universe_failed:
@@ -136,6 +147,33 @@ class OverseasMarketStatsService:
             "updated_at": updated_at,
             "market_open": bool(self._market_open_fn and self._market_open_fn()),
         }
+
+    async def get_valuation_labels(self, symbols: Iterable[str]) -> dict:
+        """{심볼: 라벨 정보}. S&P 500 을 GICS 섹터로 묶어 업종 대비 PER(금융은 PBR) 위치를 판정한다.
+
+        랭킹·시총 화면과 같은 스냅샷 캐시를 쓰므로 외부 호출이 늘지 않는다. 라벨은
+        스냅샷이 바뀔 때만 다시 계산한다. 유니버스 밖 심볼은 결과에서 빠진다.
+        """
+        snapshots, _, updated_at = await self.get_snapshots()
+        if updated_at != self._labels_for:
+            sectors = {}
+            rows = []
+            for snap in snapshots:
+                meta = self._universe.get_meta(snap.symbol) if self._universe else None
+                sector = (meta or {}).get("sector") if isinstance(meta, dict) else None
+                if sector:
+                    sectors[snap.symbol] = sector
+                rows.append({"code": snap.symbol, "per": snap.trailing_pe,
+                             "pbr": snap.price_to_book, "eps": snap.eps_ttm})
+            trade_date = (
+                datetime.fromtimestamp(updated_at, _US_EASTERN).strftime("%Y%m%d") if updated_at else None
+            )
+            self._labels = build_valuation_labels(
+                rows, sectors, trade_date, pbr_only_industries=US_PBR_ONLY_SECTORS
+            )
+            self._labels_for = updated_at
+        wanted = (str(symbol).upper() for symbol in symbols)
+        return {symbol: self._labels[symbol] for symbol in wanted if symbol in self._labels}
 
     def _to_item(self, snap, rank: int, fx_rate: Optional[float]) -> dict:
         meta = self._universe.get_meta(snap.symbol) if self._universe else None

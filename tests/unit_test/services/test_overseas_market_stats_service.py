@@ -404,3 +404,57 @@ async def test_ranking_reports_market_open_from_injected_gate(universe, ranking_
 async def test_ranking_market_open_false_without_gate(ranking_service):
     assert (await ranking_service.get_ranking("rise"))["market_open"] is False
 
+
+
+def _valued(symbol, pe, pb, eps=1.0):
+    return UsQuoteSnapshot(
+        symbol=symbol, name=symbol, currency="USD", price=100.0, change_rate=0.0,
+        volume=1000, market_cap=1_000_000, trailing_pe=pe, price_to_book=pb, eps_ttm=eps,
+    )
+
+
+@pytest.fixture
+def valuation_service():
+    tech = [f"T{i}" for i in range(7)]
+    banks = [f"B{i}" for i in range(7)]
+    universe = MagicMock()
+    universe.all_symbols.return_value = tech + banks + ["LOSS"]
+    sectors = {**{s: "Information Technology" for s in tech + ["LOSS"]}, **{s: "Financials" for s in banks}}
+    universe.get_meta.side_effect = lambda s: {"name": s, "sector": sectors[s]} if s in sectors else None
+    provider = MagicMock()
+    provider.fetch_snapshots = AsyncMock(return_value=[
+        *[_valued(s, pe=10 + i * 5, pb=1 + i) for i, s in enumerate(tech)],
+        # 은행은 PER 이 가장 비싸도 PBR 이 가장 싸면 낮음으로 본다.
+        *[_valued(s, pe=40 - i * 5, pb=0.5 + i * 0.2) for i, s in enumerate(banks)],
+        _valued("LOSS", pe=None, pb=3.0, eps=-2.0),
+    ])
+    provider.fetch_usdkrw = AsyncMock(return_value=1400.0)
+    return OverseasMarketStatsService(
+        universe_factory=lambda: universe, provider=provider, ttl_sec=300,
+        clock=lambda: 0.0, wall_clock=lambda: 1_765_700_000.0,
+    ), provider
+
+
+async def test_valuation_labels_compare_within_gics_sector(valuation_service):
+    service, _ = valuation_service
+
+    labels = await service.get_valuation_labels(["t0", "T6", "B0", "LOSS", "ZZZZ"])
+
+    assert set(labels) == {"T0", "T6", "B0", "LOSS"}
+    assert labels["T0"]["label"] == "cheap"
+    assert labels["T0"]["industry"] == "Information Technology"
+    assert labels["T6"]["label"] == "expensive"
+    assert labels["B0"]["metric_basis"] == "PBR"
+    assert labels["B0"]["label"] == "cheap"
+    assert labels["LOSS"]["label"] == "loss"
+    assert labels["T0"]["trade_date"]
+
+
+async def test_valuation_labels_reuse_shared_snapshot_cache(valuation_service):
+    service, provider = valuation_service
+
+    await service.get_top_market_cap(limit=5)
+    await service.get_valuation_labels(["T0"])
+    await service.get_valuation_labels(["T1"])
+
+    assert provider.fetch_snapshots.await_count == 1

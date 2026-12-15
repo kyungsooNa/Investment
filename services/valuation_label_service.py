@@ -45,8 +45,17 @@ def _result(label: str, trade_date: Optional[str], industry: Optional[str], reas
             "trade_date": trade_date, "reason": reason, "rule_version": RULE_VERSION, **extra}
 
 
-def build_valuation_labels(rows: Iterable[dict], industry_map: Dict[str, str], trade_date: Optional[str]) -> Dict[str, dict]:
-    """{종목코드: 라벨 정보}. rows 는 daily_prices 행(code, per, pbr, eps)."""
+def build_valuation_labels(
+    rows: Iterable[dict],
+    industry_map: Dict[str, str],
+    trade_date: Optional[str],
+    pbr_only_industries: Iterable[str] = PBR_ONLY_INDUSTRIES,
+) -> Dict[str, dict]:
+    """{종목코드: 라벨 정보}. rows 는 daily_prices 행(code, per, pbr, eps).
+
+    pbr_only_industries: PER 대신 PBR 로 판정할 업종명(국내 기본값, 미국장은 GICS 섹터명).
+    """
+    pbr_only_industries = frozenset(pbr_only_industries)
     rows = [r for r in rows if r.get("code")]
     per_by_industry: Dict[str, List[float]] = {}
     pbr_by_industry: Dict[str, List[float]] = {}
@@ -71,7 +80,7 @@ def build_valuation_labels(rows: Iterable[dict], industry_map: Dict[str, str], t
         per, pbr = _positive(r.get("per")), _positive(r.get("pbr"))
         per_peers = per_by_industry.get(industry, [])
         pbr_peers = pbr_by_industry.get(industry, [])
-        pbr_only = industry in PBR_ONLY_INDUSTRIES
+        pbr_only = industry in pbr_only_industries
         detail = {
             "metric_basis": "PBR" if pbr_only else "PER",
             "per": per,

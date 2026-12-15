@@ -15,6 +15,13 @@ from common.types import ErrorCode
 _DEFAULT_KOREAN_PROVIDER = object()
 
 
+def _optional_float(value) -> Optional[float]:
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 @dataclass(frozen=True)
 class MarketCapQuote:
     symbol: str
@@ -34,6 +41,10 @@ class UsQuoteSnapshot:
     change_rate: float
     volume: int
     market_cap: int
+    # 업종 대비 밸류에이션 라벨용(최근 12개월 실적 기준). 응답에 없으면 None.
+    trailing_pe: Optional[float] = None
+    price_to_book: Optional[float] = None
+    eps_ttm: Optional[float] = None
 
 
 class UsMarketCapProvider(Protocol):
@@ -327,6 +338,9 @@ class YahooUsMarketCapProvider:
             change_rate=_number("regularMarketChangePercent", float, 0.0),
             volume=_number("regularMarketVolume", int),
             market_cap=_number("marketCap", int),
+            trailing_pe=_optional_float(row.get("trailingPE")),
+            price_to_book=_optional_float(row.get("priceToBook")),
+            eps_ttm=_optional_float(row.get("epsTrailingTwelveMonths")),
         )
 
     async def fetch_usdkrw(self) -> Optional[float]:
