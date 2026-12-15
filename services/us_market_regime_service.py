@@ -11,8 +11,8 @@ MA 추세 분류 로직 자체는 국내 `MarketRegimeService` 와 동일하며,
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
-from datetime import timedelta
+from dataclasses import dataclass, replace
+from datetime import time as date_time, timedelta
 from typing import Dict, Optional
 
 from common.date_utils import previous_trading_day_str
@@ -87,6 +87,44 @@ class USMarketRegimeService(MarketRegimeService):
                 return previous_trading_day_str(now)
             check -= timedelta(days=1)
         return check.strftime("%Y%m%d")
+
+    def _latest_completed_trading_day(self, now) -> Optional[str]:
+        if self._calendar is None:
+            return None
+        day = now.date()
+        today = day.strftime("%Y%m%d")
+        if self._calendar.is_trading_day(today):
+            close_time = date_time.fromisoformat(self._calendar.get_close_time_str(today))
+            if now.time() >= close_time:
+                return today
+        for _ in range(30):
+            day -= timedelta(days=1)
+            key = day.strftime("%Y%m%d")
+            if self._calendar.is_trading_day(key):
+                return key
+        return None
+
+    async def classify(self, market: str, logger: Optional[logging.Logger] = None):
+        now = self._tm.get_current_kst_time()
+        expected = self._latest_completed_trading_day(now)
+        cached = self._cache.get(market)
+        if expected and cached and cached.data_date < expected:
+            self._cache.pop(market, None)
+
+        snap = await super().classify(market, logger=logger)
+        if expected and snap.data_date < expected:
+            snap = replace(
+                snap,
+                is_rising=False,
+                trend_status="stale_data",
+                regime_label="unknown",
+                fail_detail=f"stale {self._cfg.proxy_symbol} daily data: {snap.data_date or 'missing'} < {expected}",
+                next_bull_close=None,
+                next_close_floor=None,
+                recovery_earliest_days=None,
+            )
+            self._cache[market] = snap
+        return snap
 
     # ── 게이트/갱신 ────────────────────────────────────────────────────
 
