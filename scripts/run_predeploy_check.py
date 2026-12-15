@@ -193,7 +193,10 @@ async def _run(args: argparse.Namespace) -> int:
         broker, mcs, websocket_probe = await _bootstrap_live(args.paper, logger)
 
     service = PreDeployCheckService(
-        config_loader=load_configs,
+        config_loader=(
+            load_configs if args.offline else
+            lambda: load_configs().model_copy(update={"is_paper_trading": args.paper})
+        ),
         market_calendar_service=mcs,
         broker=broker,
         websocket_probe=websocket_probe,

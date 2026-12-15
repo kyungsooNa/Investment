@@ -24,6 +24,7 @@ def _paper_cfg(**overrides):
     base = dict(
         is_paper_trading=True,
         stock_account_number="12345678-01",
+        paper_stock_account_number="87654321-01",
         paper_api_key="paper-key",
         paper_url="https://openapivts.koreainvestment.com:29443",
         paper_websocket_url="ws://ops.koreainvestment.com:31000",
@@ -138,12 +139,21 @@ async def test_env_consistency_real_with_paper_url_fails():
 
 
 async def test_env_consistency_missing_account_fails():
-    bad = _paper_cfg(stock_account_number=None)
+    bad = _paper_cfg(paper_stock_account_number=None)
     svc = _service(config_loader=lambda: bad)
     await svc.check_config()
     result = await svc.check_token_env_consistency()
     assert result.status == CheckStatus.FAIL
-    assert "stock_account_number" in result.detail
+    assert "paper_stock_account_number" in result.detail
+
+
+async def test_env_consistency_paper_does_not_require_real_account():
+    svc = _service(config_loader=lambda: _paper_cfg(stock_account_number=None))
+    await svc.check_config()
+
+    result = await svc.check_token_env_consistency()
+
+    assert result.status == CheckStatus.PASS
 
 
 async def test_env_consistency_missing_api_key_fails():

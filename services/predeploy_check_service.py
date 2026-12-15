@@ -142,7 +142,8 @@ class PreDeployCheckService:
             self._cached_config = cfg
 
             is_paper = bool(getattr(cfg, "is_paper_trading", True))
-            account = getattr(cfg, "stock_account_number", None)
+            account_field = "paper_stock_account_number" if is_paper else "stock_account_number"
+            account = getattr(cfg, account_field, None)
             api_key = getattr(cfg, "api_key", None) if not is_paper else getattr(cfg, "paper_api_key", None)
             base_url = getattr(cfg, "url", None) if not is_paper else getattr(cfg, "paper_url", None)
             ws_url = (
@@ -153,7 +154,7 @@ class PreDeployCheckService:
 
             errors: List[str] = []
             if not account:
-                errors.append("stock_account_number 누락")
+                errors.append(f"{account_field} 누락")
             if not api_key:
                 errors.append("api_key 누락 (mode=%s)" % ("paper" if is_paper else "real"))
             if not base_url:
