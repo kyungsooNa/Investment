@@ -96,5 +96,20 @@ const ValuationBadge = (function () {
         el.appendChild(badge);
     }
 
-    return { create: create, fetchLabels: fetchLabels, attach: attach };
+    /** container 안 [data-valuation-code] 칸마다 배지를 붙인다 — 표 전체를 한 번에 조회한다. */
+    async function attachToRows(container, market) {
+        if (!container) return;
+        const codes = [...container.querySelectorAll('[data-valuation-code]')]
+            .map(function (el) { return el.dataset.valuationCode; });
+        if (!codes.length) return;
+        const labels = await fetchLabels(codes, market);
+        // 조회 중 표가 다시 그려졌을 수 있어 그 시점의 칸을 다시 찾는다.
+        container.querySelectorAll('[data-valuation-code]').forEach(function (el) {
+            el.querySelectorAll('.valuation-badge-wrap').forEach(function (b) { b.remove(); });
+            const badge = create(labels[el.dataset.valuationCode]);
+            if (badge) el.appendChild(badge);
+        });
+    }
+
+    return { create: create, fetchLabels: fetchLabels, attach: attach, attachToRows: attachToRows };
 })();

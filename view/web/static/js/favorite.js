@@ -131,6 +131,7 @@ function renderFavoriteTable() {
 
     tbody.innerHTML = data.map(item => _buildRow(item)).join('');
     _updateFavSortHeaders();
+    if (typeof ValuationBadge !== 'undefined') ValuationBadge.attachToRows(tbody, 'domestic');
 }
 
 function sortFavorites(key) {
@@ -185,7 +186,7 @@ function _buildRow(item) {
         : '<span style="color:#aaa; font-size:0.82rem;">-</span>';
 
     return `<tr id="fav-row-${item.code}">
-        <td><a href="/stock?code=${item.code}" style="color:var(--accent); font-weight:bold; text-decoration:none;">${item.name} <span style="font-weight:normal; font-size:0.85rem; color:#888;">(${item.code})</span></a></td>
+        <td data-valuation-code="${item.code}"><a href="/stock?code=${item.code}" style="color:var(--accent); font-weight:bold; text-decoration:none;">${item.name} <span style="font-weight:normal; font-size:0.85rem; color:#888;">(${item.code})</span></a></td>
         <td style="text-align:center;">${stageBadge}</td>
         <td style="text-align:center;">${rsBadge}</td>
         <td class="${rateClass}"${staleAttrs}>${priceStr}</td>

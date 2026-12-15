@@ -19,4 +19,4 @@ def test_overseas_ledger_renders_strategy_version_and_config_hash():
 
 def test_overseas_pages_use_metadata_aware_script_version():
     for template in TEMPLATES:
-        assert "/static/js/overseas.js?v=14" in template.read_text(encoding="utf-8")
+        assert "/static/js/overseas.js?v=15" in template.read_text(encoding="utf-8")

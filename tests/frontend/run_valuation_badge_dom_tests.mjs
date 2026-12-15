@@ -98,4 +98,27 @@ test('해외 종목 상세 제목 옆에 배지를 붙인다', async () => {
     window.close();
 });
 
+test('관심종목 표처럼 코드가 표시된 칸마다 배지를 한 번에 붙인다', async () => {
+    const { window } = new JSDOM(`<body><table><tbody id="t">
+        <tr><td data-valuation-code="005930"><a>삼성전자</a></td></tr>
+        <tr><td data-valuation-code="000660"><a>SK하이닉스</a></td></tr>
+    </tbody></table></body>`, { runScripts: 'outside-only' });
+    const urls = [];
+    window.fetch = async (url) => {
+        urls.push(url);
+        return { json: async () => ({ rt_cd: '0', data: { '005930': { label: 'cheap', text: '업종 대비 낮음', rule_version: 1 } } }) };
+    };
+    const badge = window.eval(script + '\nValuationBadge');
+    const tbody = window.document.getElementById('t');
+    await badge.attachToRows(tbody, 'domestic');
+    await badge.attachToRows(tbody, 'domestic');
+    assert(urls.length === 1 && urls[0] === '/api/valuation-labels?codes=' + encodeURIComponent('005930,000660'),
+        `표의 종목을 한 번의 요청으로 모아 조회해야 함: ${urls.join(' | ')}`);
+    const cells = tbody.querySelectorAll('td');
+    assert(cells[0].querySelectorAll('.valuation-badge').length === 1, '라벨이 있는 칸에 배지가 하나만 붙어야 함');
+    assert(cells[0].querySelector('a .valuation-badge') === null, '배지 클릭이 종목 링크 이동이 되면 안 됨');
+    assert(cells[1].querySelector('.valuation-badge') === null, '라벨이 없는 종목은 배지를 붙이지 않아야 함');
+    window.close();
+});
+
 await run();
