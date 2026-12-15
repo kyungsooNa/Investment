@@ -32,8 +32,8 @@
     "sha256": "b3c74dae6201ea041b96bf52493126039cf8d1f420887f09a4904b94444c0106"
   },
   "js/favorite.js": {
-    "version": 8,
-    "sha256": "4166f63ced0906e351a649639298b85694b0a0f73e2f1816db7ec0c67a39f286"
+    "version": 9,
+    "sha256": "08ba55c1431e10e77a7f20301610afee0ebb97af86c3ae39217a285ac5c9cc39"
   },
   "js/heatmap_page.js": {
     "version": 7,
@@ -68,8 +68,8 @@
     "sha256": "359789ee25619c02c06c8cda0649926bc2ab46bfdb91cfdac500c221c645ccea"
   },
   "js/overseas.js": {
-    "version": 14,
-    "sha256": "5fa0d3d5ce485cf50c281df984b8b58b79e503e0fed3b476b97dd700828505dc"
+    "version": 15,
+    "sha256": "a9069575e9654df4538722ad4dd2261d2a309f0a2856f4f22ab808ed05aa5c54"
   },
   "js/overseas_autocomplete.js": {
     "version": 3,
@@ -124,8 +124,8 @@
     "sha256": "53219830d1784cadcf84399ed6c763fcf4b0e8a9328dd0e208cf2684fe51bbea"
   },
   "js/valuation_badge.js": {
-    "version": 4,
-    "sha256": "f477c03e82da6c1118b01b6383b5faaeeae9a027ee6051b32d423905b3be2d81"
+    "version": 5,
+    "sha256": "f62273517e2527b6807cac7c843f69938aea3e6271f868121a3891212dab38a6"
   },
   "js/virtual.js": {
     "version": 6,

@@ -1069,4 +1069,26 @@ test("종목명이 HTML 을 담고 있어도 링크 안에서 문자열로만 �
   assert(window.__pwned2 === undefined, "회귀: 종목명이 스크립트로 해석됨");
 });
 
+test("미국장 즐겨찾기 종목명 칸에 섹터 대비 밸류에이션 배지를 요청한다", async () => {
+  const window = makeWindow();
+  window.fetchWithTimeout = async (url) => {
+    if (url.includes("/api/favorite")) {
+      return { ok: true, json: async () => ([
+        { code: "AAPL", name: "Apple Inc.", exchange: "NASD", price: 190.5, rate: 1.23 },
+      ]) };
+    }
+    return { ok: true, json: async () => ({}) };
+  };
+  const attached = [];
+  window.ValuationBadge = { attachToRows: (el, market) => { attached.push({ el, market }); } };
+
+  await window.loadOverseasFavorites();
+
+  const tbody = window.document.getElementById("overseas-favorite-body");
+  const cell = tbody.querySelector('td[data-valuation-code="AAPL"]');
+  assert(cell && cell.textContent.includes("Apple Inc."), "종목명 칸에 심볼 표시가 있어야 함");
+  assert(attached.length === 1 && attached[0].el === tbody && attached[0].market === "overseas",
+    "그린 표에 해외 배지를 붙여야 함");
+});
+
 await run();

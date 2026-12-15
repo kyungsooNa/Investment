@@ -231,4 +231,19 @@ test("pjax 재진입은 자동 갱신 타이머를 겹쳐 걸지 않는다", asy
     `새로 걸 때마다 직전 타이머를 해제해야 함 (건 횟수 ${timer.starts}, 해제 ${timer.cleared.length})`);
 });
 
+test("관심종목명 칸에 업종 대비 밸류에이션 배지를 요청한다", async () => {
+  const { window } = favoritePage([[favoriteItem({})]]);
+  const attached = [];
+  window.ValuationBadge = { attachToRows: (el, market) => { attached.push({ el, market }); } };
+
+  await window.loadFavoriteList();
+
+  const tbody = window.document.getElementById("favorite-list-body");
+  const cell = tbody.querySelector('td[data-valuation-code="005930"]');
+  assert(cell && cell.textContent.includes("삼성전자"), "종목명 칸에 종목코드 표시가 있어야 함");
+  // 로드 시 자동 초기화도 표를 그리므로 호출 횟수가 아니라 대상만 본다.
+  assert(attached.length >= 1 && attached.every(a => a.el === tbody && a.market === "domestic"),
+    "그린 표에 국내 배지를 붙여야 함");
+});
+
 await run();

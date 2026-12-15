@@ -742,7 +742,7 @@ function _buildOverseasFavoriteRow(item) {
     const symbol = escapeHtml(item.code || '');
     return `<tr>
         <td style="font-weight:bold;">${overseasStockLink(item.code, symbol, item.exchange)}</td>
-        <td>${overseasStockLink(item.code, escapeHtml(item.name || '-'), item.exchange)}</td>
+        <td data-valuation-code="${symbol}">${overseasStockLink(item.code, escapeHtml(item.name || '-'), item.exchange)}</td>
         <td>${escapeHtml(item.exchange || '-')}</td>
         <td class="${rateClass}">${_formatUsd(item.price)}</td>
         <td class="${rateClass}">${rateStr}</td>
@@ -763,6 +763,7 @@ function renderOverseasFavoriteTable() {
     tbody.querySelectorAll('[data-overseas-fav-remove]').forEach(button => {
         button.addEventListener('click', () => removeOverseasFavorite(button.dataset.symbol || ''));
     });
+    if (typeof ValuationBadge !== 'undefined') ValuationBadge.attachToRows(tbody, 'overseas');
 }
 
 // showLoading:false 는 자동 갱신용이다 — 매 주기마다 '로딩 중'으로 비우면 화면이 깜빡이고,
