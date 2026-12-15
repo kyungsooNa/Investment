@@ -1,4 +1,6 @@
 from scripts import web_process_supervisor as supervisor
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 
 def test_exit_intent_is_consumed_only_for_matching_process(tmp_path):
@@ -36,7 +38,8 @@ def test_unexpected_exit_restarts_but_manual_shutdown_stops(tmp_path, monkeypatc
 
     assert supervisor.run_supervisor(
         ["python", "main.py"], intent_path=path,
-        audit_path=tmp_path / "audit.log", restart_delay_sec=2,
+        audit_path=tmp_path / "audit.log", lock_path=tmp_path / "supervisor.lock",
+        restart_delay_sec=2,
     ) == 0
     assert launches == [(["python", "main.py"], "1")] * 2
     assert sleeps == [2]
@@ -61,7 +64,8 @@ def test_supervised_restart_does_not_use_failure_budget(tmp_path, monkeypatch):
 
     assert supervisor.run_supervisor(
         ["python", "main.py"], intent_path=path,
-        audit_path=tmp_path / "audit.log", max_restarts=0,
+        audit_path=tmp_path / "audit.log", lock_path=tmp_path / "supervisor.lock",
+        max_restarts=0,
     ) == 0
     assert len(launched) == 2
 
@@ -80,6 +84,50 @@ def test_unexpected_exit_stops_after_retry_limit(tmp_path, monkeypatch):
 
     assert supervisor.run_supervisor(
         ["python", "main.py"], intent_path=tmp_path / "missing.json",
-        audit_path=tmp_path / "audit.log", max_restarts=2,
+        audit_path=tmp_path / "audit.log", lock_path=tmp_path / "supervisor.lock",
+        max_restarts=2,
     ) == 1
     assert len(launches) == 3
+
+
+def test_second_supervisor_does_not_launch_another_web_child(tmp_path, monkeypatch):
+    started = Event()
+    release = Event()
+    launches = []
+    intent_path = tmp_path / "intent.json"
+    lock_path = tmp_path / "supervisor.lock"
+
+    class Process:
+        pid = 42
+
+        def wait(self):
+            started.set()
+            assert release.wait(timeout=5)
+            supervisor.write_exit_intent(self.pid, "shutdown", path=intent_path)
+            return 0
+
+    def spawn(*args, **kwargs):
+        launches.append(1)
+        return Process()
+
+    monkeypatch.setattr(supervisor.subprocess, "Popen", spawn)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        first = executor.submit(
+            supervisor.run_supervisor, ["python", "main.py"],
+            intent_path=intent_path, audit_path=tmp_path / "first.log", lock_path=lock_path,
+        )
+        try:
+            assert started.wait(timeout=5)
+            assert supervisor.run_supervisor(
+                ["python", "main.py"], intent_path=intent_path,
+                audit_path=tmp_path / "second.log", lock_path=lock_path,
+            ) == 1
+            assert launches == [1]
+        finally:
+            release.set()
+        assert first.result(timeout=5) == 0
+    assert supervisor.run_supervisor(
+        ["python", "main.py"], intent_path=intent_path,
+        audit_path=tmp_path / "third.log", lock_path=lock_path,
+    ) == 0
+    assert launches == [1, 1]
