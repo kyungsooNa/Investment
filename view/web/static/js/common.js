@@ -159,7 +159,10 @@ function showLoading(targetEl, message = '로딩 중...') {
 function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
-    return fetch(url, { ...options, signal: controller.signal })
+    const signal = options.signal
+        ? AbortSignal.any([options.signal, controller.signal])
+        : controller.signal;
+    return fetch(url, { ...options, signal })
         .finally(() => clearTimeout(timer));
 }
 
@@ -292,6 +295,7 @@ async function navigatePjax(href) {
         window.currentCharts = [];
     }
 
+    const preloads = new Map();
     try {
         const response = await fetchWithTimeout(href, {}, 15000);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -308,6 +312,18 @@ async function navigatePjax(href) {
         if (hasChangedScriptVersion(doc)) {
             window.location.href = href;
             return;
+        }
+
+        // 다운로드를 함께 시작하되 의존성이 있는 스크립트의 실행 순서는 유지한다.
+        for (const script of doc.querySelectorAll('head script[src], #page-main script[src]')) {
+            const src = new URL(script.getAttribute('src'), location.href).href;
+            if (_loadedScripts.has(src) || preloads.has(src)) continue;
+            const link = document.createElement('link');
+            link.rel = 'preload';
+            link.setAttribute('as', 'script');
+            link.href = src;
+            preloads.set(src, link);
+            document.head.appendChild(link);
         }
 
         const pageMain = document.querySelector('#page-main');
@@ -338,6 +354,7 @@ async function navigatePjax(href) {
         console.error('Pjax 전환 실패, 일반 이동:', error);
         window.location.href = href;
     } finally {
+        preloads.forEach(link => link.remove());
         window.__pjaxNavigating = false;
         if (overlay) overlay.classList.remove('active');
     }
