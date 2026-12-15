@@ -24,8 +24,8 @@
     "sha256": "35a94d5d12ab878788277e15234c38a3abf0a739f775726cebd4178fb6a303d6"
   },
   "js/common.js": {
-    "version": 13,
-    "sha256": "cec66ca2b35c2ec6207b13cbc02a296cec87c33771638a53fd13c1656509c76a"
+    "version": 15,
+    "sha256": "7289926d290eca3a1e95dd1a1e11f5744152e645984196d38742a2ba339ed52b"
   },
   "js/domestic_home.js": {
     "version": 10,
@@ -48,8 +48,8 @@
     "sha256": "851f0af216300901fa0ed169890d8dd9d13ad72d1f2b174f4ff26320fa93761e"
   },
   "js/market_indices.js": {
-    "version": 22,
-    "sha256": "9ba8ee337e6a4846c6820010058c5ab2990f30ebc0e07b2f16fe9cf157af0695"
+    "version": 23,
+    "sha256": "908e550e5dd749b3bfcbb72c12c8188bbd5de90f33b43b222b743e918a6dbf7e"
   },
   "js/marketcap.js": {
     "version": 3,

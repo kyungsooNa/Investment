@@ -83,6 +83,7 @@ const MARKET_INDEX_REFRESH_MS = 5 * 60 * 1000;
 let _marketIndexRefreshTimer = null;
 let _marketIndexRefreshing = false;
 let _marketIndexVisibilityBound = false;
+let _marketIndexRequests = new AbortController();
 
 const MARKET_INDEX_WIDGET_SRC =
     'https://s3.tradingview.com/external-embedding/embed-widget-symbol-overview.js';
@@ -348,6 +349,18 @@ function _destroyMarketIndexChart(card) {
     card._indexChart = null;
 }
 
+async function _readMarketIndexResponse(url) {
+    const { signal } = _marketIndexRequests;
+    try {
+        const response = await fetchWithTimeout(url, { signal });
+        const result = await readJsonResponse(response);
+        return signal.aborted ? null : result;
+    } catch (error) {
+        if (signal.aborted) return null;
+        throw error;
+    }
+}
+
 async function selectMarketIndexPeriod(card, code, period) {
     const doc = card.ownerDocument;
     card.querySelectorAll('.market-index-period').forEach(button => {
@@ -355,8 +368,9 @@ async function selectMarketIndexPeriod(card, code, period) {
     });
 
     const body = card.querySelector('.market-index-body');
-    const res = await fetchWithTimeout(`/api/market-index/${code}?period=${period}`);
-    const { json, error } = await readJsonResponse(res);
+    const result = await _readMarketIndexResponse(`/api/market-index/${code}?period=${period}`);
+    if (!result) return;
+    const { json, error } = result;
     const data = json && json.rt_cd === '0' ? json.data : null;
 
     _destroyMarketIndexChart(card);
@@ -459,8 +473,9 @@ function _buildMarketIndexFlow(doc, data) {
 // 수급은 기간과 무관하므로 카드를 만들 때 한 번만 조회한다.
 // 실전 전용 TR 이라 모의투자에서는 막힐 수 있고, 그때는 안내 없이 영역을 통째로 뺀다.
 async function appendMarketIndexFlow(doc, card, code) {
-    const res = await fetchWithTimeout(`/api/market-index/${code}/flow`);
-    const { json, error } = await readJsonResponse(res);
+    const result = await _readMarketIndexResponse(`/api/market-index/${code}/flow`);
+    if (!result) return;
+    const { json, error } = result;
     const data = json && json.rt_cd === '0' ? json.data : null;
     if (error || !data) return;
 
@@ -520,8 +535,9 @@ function _marketIndexFlowChartMessage(doc, text) {
 async function loadMarketIndexFlowChart(card, code) {
     const doc = card.ownerDocument;
     const panel = card.querySelector('.market-index-flowchart-panel');
-    const res = await fetchWithTimeout(`/api/market-index/${code}/flow/history`);
-    const { json, error } = await readJsonResponse(res);
+    const result = await _readMarketIndexResponse(`/api/market-index/${code}/flow/history`);
+    if (!result) return;
+    const { json, error } = result;
     const data = json && json.rt_cd === '0' ? json.data : null;
 
     _destroyMarketIndexFlowChart(card);
@@ -623,8 +639,9 @@ async function buildMarketIndexKisCard(doc, entry) {
     card.appendChild(body);
     card.appendChild(_buildMarketIndexFlowChart(doc, card, entry.code));
 
+    const { signal } = _marketIndexRequests;
     await selectMarketIndexPeriod(card, entry.code, MARKET_INDEX_DEFAULT_PERIOD);
-    appendMarketIndexFlow(doc, card, entry.code).catch(() => {});
+    if (!signal.aborted) appendMarketIndexFlow(doc, card, entry.code).catch(() => {});
     return card;
 }
 
@@ -654,6 +671,7 @@ async function renderMarketIndices() {
     const target = document.getElementById('market-indices');
     if (!target) return;
 
+    const { signal } = _marketIndexRequests;
     const scope = target.dataset.marketScope;
     const groups = scope
         ? MARKET_INDEX_GROUPS.filter(group => group.scope === scope)
@@ -662,6 +680,7 @@ async function renderMarketIndices() {
     const sections = await Promise.all(
         groups.map(group => buildMarketIndexGroup(document, group))
     );
+    if (signal.aborted) return;
 
     target.innerHTML = '';
     sections.forEach(section => target.appendChild(section));
@@ -673,7 +692,7 @@ async function _refreshMarketIndicesTick() {
         _stopMarketIndicesAutoRefresh();
         return;
     }
-    if (document.hidden || _marketIndexRefreshing) return;
+    if (document.hidden || _marketIndexRefreshing || _marketIndexRequests.signal.aborted) return;
 
     _marketIndexRefreshing = true;
     try {
@@ -719,10 +738,16 @@ async function initMarketIndices() {
         _stopMarketIndicesAutoRefresh();
         return;
     }
+    if (_marketIndexRequests.signal.aborted) _marketIndexRequests = new AbortController();
+    const { signal } = _marketIndexRequests;
     _bindMarketIndicesVisibility();
     await renderMarketIndices();
-    _startMarketIndicesAutoRefresh();
+    if (!signal.aborted) _startMarketIndicesAutoRefresh();
 }
 
 document.addEventListener('DOMContentLoaded', () => { void initMarketIndices(); });
+document.addEventListener('pjax:before-change', () => {
+    _stopMarketIndicesAutoRefresh();
+    _marketIndexRequests.abort();
+});
 document.addEventListener('pjax:ready', () => { void initMarketIndices(); });

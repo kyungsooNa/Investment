@@ -660,6 +660,12 @@ function flowOf(window, code = "0001") {
   return window.document.querySelector(`.market-index-card[data-key="${code}"] .market-index-flow`);
 }
 
+async function renderWithMarketIndexFlow(window) {
+  await window.renderMarketIndices();
+  // 수급 조회는 카드 렌더와 별도로 끝난다. 스텁 API의 후속 처리가 DOM에 반영될 때까지 기다린다.
+  await new Promise(resolve => window.setTimeout(resolve, 0));
+}
+
 test("국장 카드는 투자자 순매수와 등락 종목수를 함께 보여준다", async () => {
   const requested = [];
   const window = await makeWindow(async (url) => {
@@ -667,7 +673,7 @@ test("국장 카드는 투자자 순매수와 등락 종목수를 함께 보여�
     return success(url.includes("/flow") ? flowPayload() : minutePayload());
   });
 
-  await window.renderMarketIndices();
+  await renderWithMarketIndexFlow(window);
 
   assert(requested.some(u => u.includes("/api/market-index/0001/flow")), "코스피 수급 API 를 호출하지 않음");
   assert(requested.some(u => u.includes("/api/market-index/1001/flow")), "코스닥 수급 API 를 호출하지 않음");
@@ -690,7 +696,7 @@ test("국장 카드는 투자자 순매수와 등락 종목수를 함께 보여�
 test("순매수 부호와 등락은 상승/하락 색을 따른다", async () => {
   const window = await makeWindow();
 
-  await window.renderMarketIndices();
+  await renderWithMarketIndexFlow(window);
 
   const flow = flowOf(window);
   const buy = Array.from(flow.querySelectorAll(".text-red")).map(el => el.textContent);
@@ -707,7 +713,7 @@ test("수급 조회가 실패하면 조용히 숨긴다", async () => {
     return success(minutePayload());
   });
 
-  await window.renderMarketIndices();
+  await renderWithMarketIndexFlow(window);
 
   assert(!flowOf(window), "수급 조회 실패인데 영역이 남음");
   const kospi = window.document.querySelector('.market-index-card[data-key="0001"]');
@@ -720,7 +726,7 @@ test("모의투자처럼 한쪽만 막히면 나오는 쪽만 보여준다", asy
     url.includes("/flow") ? flowPayload({ investors: null }) : minutePayload()
   ));
 
-  await window.renderMarketIndices();
+  await renderWithMarketIndexFlow(window);
 
   const flow = flowOf(window);
   assert(flow, "등락 종목수는 살아있는데 수급 영역이 없음");
