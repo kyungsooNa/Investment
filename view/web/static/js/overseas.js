@@ -229,7 +229,7 @@ async function loadOverseasMarketCap() {
             <tr>
                 <td>${index + 1}</td>
                 <td>${overseasStockLink(item.symbol, escapeHtml(item.symbol || '-'))}</td>
-                <td>${overseasStockLink(item.symbol, escapeHtml(item.name || '-'))}</td>
+                <td data-valuation-code="${escapeHtml(item.symbol || '')}">${overseasStockLink(item.symbol, escapeHtml(item.name || '-'))}</td>
                 <td>${_formatUsdMarketCap(item.market_cap_usd)}</td>
                 <td>${_formatKrwMarketCap(item.market_cap_krw)}</td>
             </tr>
@@ -245,6 +245,7 @@ async function loadOverseasMarketCap() {
                 </table>
             </div>
         `;
+        if (typeof ValuationBadge !== 'undefined') ValuationBadge.attachToRows(resultDiv, 'overseas');
     } catch (e) {
         console.error('[overseas] 시가총액 조회 오류', e);
         if (!isLatestRequest()) return;
@@ -492,7 +493,7 @@ async function loadOverseasTrades() {
             : '';
         const body = trades.map(trade => `
             <tr${String(trade.status) === 'CANCELED' ? ' style="opacity:0.55;"' : ''}>
-                <td>${overseasStockLink(trade.symbol, escapeHtml(trade.symbol || '-'), trade.exchange)}</td>
+                <td data-valuation-code="${escapeHtml(trade.symbol || '')}">${overseasStockLink(trade.symbol, escapeHtml(trade.symbol || '-'), trade.exchange)}</td>
                 <td>${escapeHtml(trade.exchange || '-')}</td>
                 <td>${escapeHtml(trade.buy_date || '-')}</td>
                 <td>${_formatUsd(trade.buy_price)}</td>
@@ -516,6 +517,7 @@ async function loadOverseasTrades() {
                 </table>
             </div>
         `;
+        if (typeof ValuationBadge !== 'undefined') ValuationBadge.attachToRows(resultDiv, 'overseas');
     } catch (e) {
         console.error('[overseas] 통신 오류', e);
         showError(resultDiv, e.name === 'AbortError' ? '요청 시간이 초과되었습니다.' : '통신 오류가 발생했습니다.');
