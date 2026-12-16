@@ -75,7 +75,7 @@ function _renderOverseasRanking(div, data, category) {
         return `
             <tr>
                 <td>${escapeHtml(row.rank)}</td>
-                <td>${overseasStockLink(row.symbol, `<strong>${escapeHtml(row.symbol)}</strong> <span style="color:#888; font-size:0.85rem;">${escapeHtml(row.name)}</span>`)}</td>
+                <td data-valuation-code="${escapeHtml(row.symbol)}">${overseasStockLink(row.symbol, `<strong>${escapeHtml(row.symbol)}</strong> <span style="color:#888; font-size:0.85rem;">${escapeHtml(row.name)}</span>`)}</td>
                 <td>${escapeHtml(row.sector || '-')}</td>
                 <td>${_rankUsdPrice(row.price)}</td>
                 <td class="${rate.color}">${rate.text}</td>
@@ -94,6 +94,7 @@ function _renderOverseasRanking(div, data, category) {
             </table>
         </div>
     `;
+    if (typeof ValuationBadge !== 'undefined') ValuationBadge.attachToRows(div, 'overseas');
 }
 
 // showLoading:false 는 자동 갱신용이다 — 매 주기마다 '로딩 중'으로 비우면 화면이 깜빡인다.

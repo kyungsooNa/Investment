@@ -220,4 +220,19 @@ test("페이지 초기화 시 5분마다 현재 limit 으로 자동 갱신한다
   assert(intervals.some((item) => item.ms === 300000), "5분 자동 갱신 타이머가 등록되어야 함");
 });
 
+test("종목 칸에 섹터 대비 밸류에이션 배지를 붙인다", async () => {
+  const window = await makeWindow();
+  window.fetchWithTimeout = async () => okPayload([APPLE]);
+  const attached = [];
+  window.ValuationBadge = { attachToRows: (el, market) => { attached.push({ el, market }); } };
+
+  await window.loadOverseasTopMarketCap(30);
+
+  const result = window.document.getElementById("overseas-marketcap-result");
+  const cell = result.querySelector('td[data-valuation-code="AAPL"]');
+  assert(cell && cell.querySelector(".stock-link"), "종목 칸에 data-valuation-code 가 있어야 함");
+  assert(attached.length === 1 && attached[0].el === result && attached[0].market === "overseas",
+    "그린 표에 해외 배지를 붙여야 함");
+});
+
 await run();

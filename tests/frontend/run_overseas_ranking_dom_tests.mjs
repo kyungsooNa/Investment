@@ -322,4 +322,19 @@ test("다른 화면으로 이동하면 자동 갱신이 조회하지 않는다",
   assert(urls.length === before, "회귀: 화면을 떠났는데 자동 갱신이 계속 조회함");
 });
 
+test("종목 칸에 섹터 대비 밸류에이션 배지를 붙인다", async () => {
+  const window = await makeWindow();
+  window.fetchWithTimeout = async () => okPayload([APPLE]);
+  const attached = [];
+  window.ValuationBadge = { attachToRows: (el, market) => { attached.push({ el, market }); } };
+
+  await window.loadOverseasRanking("volume");
+
+  const result = window.document.getElementById("overseas-ranking-result");
+  const cell = result.querySelector('td[data-valuation-code="AAPL"]');
+  assert(cell && cell.querySelector(".stock-link"), "종목 칸에 data-valuation-code 가 있어야 함");
+  assert(attached.length === 1 && attached[0].el === result && attached[0].market === "overseas",
+    "그린 표에 해외 배지를 붙여야 함");
+});
+
 await run();
