@@ -152,8 +152,24 @@ async def test_ranking_returns_items(web_client, mock_web_ctx):
         assert body["rt_cd"] == "0"
         assert body["data"]["items"][0]["symbol"] == "AAPL"
         mock_web_ctx.overseas_market_stats_service.get_ranking.assert_awaited_once_with(
-            "rise", limit=50
+            "rise", limit=50, regular_session_only=False
         )
+
+
+async def test_ranking_passes_regular_session_filter(web_client, mock_web_ctx):
+    with patch("view.web.routes.overseas_market._get_ctx", return_value=mock_web_ctx):
+        _enable_overseas(mock_web_ctx)
+        get_ranking = mock_web_ctx.overseas_market_stats_service.get_ranking = AsyncMock(
+            return_value={"fx_rate": None, "items": [], "updated_at": None, "market_open": False}
+        )
+
+        response = web_client.get(
+            "/api/overseas/ranking/trading_value?limit=10&regular_session_only=true"
+        )
+
+        assert response.status_code == 200
+        assert response.json()["data"]["market_open"] is False
+        get_ranking.assert_awaited_once_with("trading_value", limit=10, regular_session_only=True)
 
 
 async def test_ranking_accepts_every_supported_category(web_client, mock_web_ctx):

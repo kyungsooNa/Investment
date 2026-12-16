@@ -127,12 +127,19 @@ class OverseasMarketStatsService:
         ]
         return {"fx_rate": fx_rate, "items": items, "updated_at": updated_at}
 
-    async def get_ranking(self, category: str, limit: int = 30) -> dict:
+    def _is_market_open(self) -> bool:
+        return bool(self._market_open_fn and self._market_open_fn())
+
+    async def get_ranking(
+        self, category: str, limit: int = 30, *, regular_session_only: bool = False,
+    ) -> dict:
         """등락률/거래량/거래대금 랭킹. 시가총액 화면과 스냅샷 캐시를 공유한다."""
         sort = _RANKING_SORTS.get(category)
         if sort is None:
             raise ValueError(f"지원하지 않는 미국장 랭킹 구분: {category}")
         key, descending = sort
+        if regular_session_only and not self._is_market_open():
+            return {"fx_rate": None, "items": [], "updated_at": None, "market_open": False}
 
         snapshots, fx_rate, updated_at = await self.get_snapshots()
         ranked = sorted(snapshots, key=key, reverse=descending)[:limit]
@@ -145,7 +152,7 @@ class OverseasMarketStatsService:
             "fx_rate": fx_rate,
             "items": items,
             "updated_at": updated_at,
-            "market_open": bool(self._market_open_fn and self._market_open_fn()),
+            "market_open": self._is_market_open(),
         }
 
     async def get_valuation_labels(self, symbols: Iterable[str]) -> dict:

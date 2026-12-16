@@ -16,19 +16,8 @@ const PAGE_JS = process.env.OVERSEAS_RANKING_JS_PATH
   ? resolve(process.env.OVERSEAS_RANKING_JS_PATH)
   : resolve(import.meta.dirname, "../../view/web/static/js/overseas_ranking.js");
 
-const SCAFFOLD = `
-<div id="section-overseas-ranking" class="section">
-  <button class="btn ranking-tab active" data-category="rise"></button>
-  <button class="btn ranking-tab" data-category="fall"></button>
-  <button class="btn ranking-tab" data-category="volume"></button>
-  <button class="btn ranking-tab" data-category="trading_value"></button>
-  <button class="btn ranking-limit active" data-limit="30"></button>
-  <button class="btn ranking-limit" data-limit="50"></button>
-  <button class="btn ranking-limit" data-limit="100"></button>
-  <span id="overseas-ranking-updated-at">최신 업데이트: --</span>
-  <div id="overseas-ranking-result"></div>
-</div>
-`;
+const TEMPLATE = readFileSync(resolve(import.meta.dirname, "../../view/web/templates/overseas_ranking.html"), "utf8");
+const SCAFFOLD = TEMPLATE.match(/{% block content %}([\s\S]*?){% endblock %}/)[1];
 
 function deferred() {
   let resolve;
@@ -67,8 +56,60 @@ const APPLE = {
 };
 
 test("실제 템플릿에 최신 업데이트 표시 영역이 있다", () => {
-  const template = readFileSync(resolve(import.meta.dirname, "../../view/web/templates/overseas_ranking.html"), "utf8");
-  assert(template.includes('id="overseas-ranking-updated-at"'), "최신 업데이트 표시 영역이 필요함");
+  assert(TEMPLATE.includes('id="overseas-ranking-updated-at"'), "최신 업데이트 표시 영역이 필요함");
+});
+
+test("첫 화면은 거래대금 상위 10개를 조회하고 상세 옵션은 접혀 있다", async () => {
+  const { window, urls } = await makeTimedWindow(true);
+  const doc = window.document;
+  assert(urls[0] === "/api/overseas/ranking/trading_value?limit=10", `초기 요청 오류 (${urls[0]})`);
+  assert(doc.querySelector("h2").textContent.trim() === "장중 특징주", "카드 제목이 달라짐");
+  assert(!doc.querySelector("details").open, "전체 랭킹 옵션은 접혀 있어야 함");
+  assert(doc.querySelector('[aria-pressed="true"][data-category="trading_value"]'), "거래대금 선택이 표시되어야 함");
+});
+
+test("요약 표는 네 열과 최대 거래대금 대비 막대를 표시한다", async () => {
+  const window = await makeWindow();
+  window.fetchWithTimeout = async () => okPayload([
+    { ...APPLE, trading_value_usd: 1e9 },
+    { ...APPLE, symbol: "NVDA", trading_value_usd: 2e9, change_rate: -1.23 },
+    { ...APPLE, symbol: "MSFT", trading_value_usd: null },
+  ]);
+  await window.loadOverseasRanking("trading_value");
+  const result = window.document.getElementById("overseas-ranking-result");
+  const headers = Array.from(result.querySelectorAll("th"), th => th.textContent.trim());
+  assert(headers.join(",") === "종목,현재가,등락률,거래대금", `요약 표의 열이 달라짐 (${headers})`);
+  const bars = Array.from(result.querySelectorAll(".overseas-ranking-bar"), bar => bar.style.width);
+  assert(bars.join(",") === "50%,100%", `거래대금의 상대 비율이 달라짐 (${bars})`);
+  assert(result.textContent.includes("$1.00B") && result.textContent.includes("$2.00B"), "막대와 함께 수치가 보여야 함");
+  assert(result.querySelector(".text-blue")?.textContent.trim() === "-1.23%", "하락률을 파란색으로 표시해야 함");
+});
+
+test("거래량 탭은 상위 10개를 조회하고 마지막 열에 주식 수를 표시한다", async () => {
+  const window = await makeWindow();
+  const urls = [];
+  window.fetchWithTimeout = async (url) => { urls.push(url); return okPayload([APPLE]); };
+  window.document.querySelector('[data-category="volume"]').click();
+  await flush();
+  const result = window.document.getElementById("overseas-ranking-result");
+  assert(urls[0] === "/api/overseas/ranking/volume?limit=10", "거래량 탭이 상위 10개를 조회해야 함");
+  assert(result.querySelector("th:last-child").textContent.trim() === "거래량", "마지막 열은 거래량이어야 함");
+  assert(result.querySelector("td:last-child").textContent.includes("12,345,678"), "누적 거래량이 보여야 함");
+});
+
+test("전체 랭킹에서 하락률과 상위 50개를 조합하고 접으면 요약으로 돌아간다", async () => {
+  const { window, urls } = await makeTimedWindow(true);
+  const details = window.document.querySelector("details");
+  details.open = true;
+  await flush();
+  assert(urls.at(-1) === "/api/overseas/ranking/trading_value?limit=30", "전체 랭킹의 기본 조회 건수는 30개");
+  details.querySelector('[data-category="fall"]').click();
+  details.querySelector('[data-limit="50"]').click();
+  await flush();
+  assert(urls.at(-1) === "/api/overseas/ranking/fall?limit=50", "하락률을 유지한 채 건수를 바꿔야 함");
+  details.open = false;
+  await flush();
+  assert(urls.at(-1) === "/api/overseas/ranking/trading_value?limit=10", "전체 랭킹을 접으면 요약을 다시 표시해야 함");
 });
 
 test("모든 랭킹에서 서버 스냅샷 시각을 한국 시간으로 표시한다", async () => {
@@ -105,6 +146,7 @@ test("자동 갱신 성공 시에만 최신 업데이트 시각을 바꾼다", a
   window.fetchWithTimeout = async () => ({ ok: false, status: 503 });
   await tick();
   assert(label.textContent === before, "실패한 요청으로 갱신 시각이 바뀌면 안 됨");
+  assert(window.document.getElementById("overseas-ranking-result").textContent.includes("AAPL"), "자동 갱신 실패 시 기존 표를 유지해야 함");
   window.fetchWithTimeout = async () => marketPayload([APPLE], true, 1_800_000_300);
   await tick();
   assert(label.textContent !== before, "새 스냅샷의 갱신 시각이 표시되어야 함");
@@ -115,6 +157,8 @@ test("랭킹 행을 순위·심볼·섹터·등락률·거래량·거래대금�
   window.fetchWithTimeout = async () => okPayload([APPLE]);
 
   await window.loadOverseasRanking("rise");
+  window.setOverseasRankingLimit(30);
+  await flush();
 
   const text = window.document.getElementById("overseas-ranking-result").textContent;
   assert(text.includes("AAPL"), "심볼이 표시되어야 함");
@@ -152,7 +196,7 @@ test("카테고리 탭이 요청 경로와 active 클래스에 반영된다", as
     urls.some((url) => url.includes("/api/overseas/ranking/trading_value")),
     `회귀: 카테고리가 경로에 반영되지 않음 (${JSON.stringify(urls)})`,
   );
-  const active = window.document.querySelector("#section-overseas-ranking .ranking-tab.active");
+  const active = window.document.querySelector('[data-category][aria-pressed="true"]');
   assert(active && active.dataset.category === "trading_value", "선택한 카테고리 탭만 active 여야 함");
 });
 
@@ -170,7 +214,7 @@ test("상위 N 을 바꿔도 보고 있던 카테고리가 유지된다", async 
     last.includes("/api/overseas/ranking/volume") && last.includes("limit=100"),
     `회귀: 상위 N 변경이 카테고리를 rise 로 되돌림 (${last})`,
   );
-  const activeLimit = window.document.querySelector("#section-overseas-ranking .ranking-limit.active");
+  const activeLimit = window.document.querySelector('[data-limit][aria-pressed="true"]');
   assert(activeLimit && activeLimit.dataset.limit === "100", "선택한 상위 N 만 active 여야 함");
 });
 
@@ -233,6 +277,7 @@ test("외부 문자열은 HTML 로 해석되지 않는다", async () => {
   }]);
 
   await window.loadOverseasRanking("rise");
+  window.setOverseasRankingLimit(30);
   await flush();
 
   assert(window.__pwned === undefined, "회귀: 종목명이 HTML 로 해석됨");
@@ -292,14 +337,38 @@ test("미국 정규장이면 보고 있던 카테고리를 로딩 표시 없이 
   assert(window.document.getElementById("overseas-ranking-result").textContent.includes("AAPL"), "갱신 결과가 표시되어야 함");
 });
 
-test("장외·휴장(market_open=false)이면 자동 갱신이 외부 조회를 하지 않는다", async () => {
+test("장외에는 마지막 결과를 유지하고 개장 후 같은 화면에서 갱신한다", async () => {
   const { window, intervals, urls } = await makeTimedWindow(false);
-  const before = urls.length;
+  const result = window.document.getElementById("overseas-ranking-result");
+  const tick = intervals.find((item) => item.ms === 300000).fn;
+  let marketOpen = false;
+  window.fetchWithTimeout = async (url) => {
+    urls.push(url);
+    return marketPayload(marketOpen ? [{ ...APPLE, symbol: "NVDA" }] : [], marketOpen);
+  };
+
+  await tick();
+  assert(urls.at(-1) === "/api/overseas/ranking/trading_value?limit=10&regular_session_only=true", "자동 갱신은 서버의 정규장 조건을 사용해야 함");
+  assert(result.textContent.includes("AAPL"), "장외에는 마지막 결과를 유지해야 함");
+
+  marketOpen = true;
+  await tick();
+  assert(result.textContent.includes("NVDA"), "장외에 열어 둔 화면도 개장 후 갱신되어야 함");
+});
+
+test("탭 전환 요청이 진행 중이면 자동 갱신이 덮어쓰지 않는다", async () => {
+  const { window, intervals } = await makeTimedWindow(true);
+  const pending = deferred();
+  const urls = [];
+  window.fetchWithTimeout = async (url) => { urls.push(url); return pending.promise; };
+  const request = window.loadOverseasRanking("volume");
 
   await intervals.find((item) => item.ms === 300000).fn();
+  pending.resolve(marketPayload([APPLE], true));
+  await request;
 
-  assert(urls.length === before, "회귀: 장외인데 자동 갱신이 랭킹을 다시 조회함");
-  assert(window.document.getElementById("overseas-ranking-result").textContent.includes("AAPL"), "보고 있던 결과는 유지되어야 함");
+  assert(urls.length === 1, "자동 갱신은 진행 중인 조회가 끝날 때까지 대기해야 함");
+  assert(window.document.getElementById("overseas-ranking-result").textContent.includes("AAPL"), "탭을 바꾼 결과가 표시되어야 함");
 });
 
 test("숨은 탭이면 장중이어도 자동 갱신이 조회하지 않는다", async () => {

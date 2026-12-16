@@ -122,7 +122,9 @@ async def reconcile_overseas_trades(
 
 
 @router.get("/overseas/ranking/{category}")
-async def get_overseas_ranking(category: str, limit: int = Query(30, ge=1, le=500)):
+async def get_overseas_ranking(
+    category: str, limit: int = Query(30, ge=1, le=500), regular_session_only: bool = False,
+):
     """S&P 500 유니버스 기준 미국 랭킹 (rise/fall/volume/trading_value)."""
     ctx = _get_ctx()
     service = _require_overseas(ctx, "미국주식 랭킹")
@@ -133,7 +135,8 @@ async def get_overseas_ranking(category: str, limit: int = Query(30, ge=1, le=50
         )
     try:
         data = await asyncio.wait_for(
-            service.get_ranking(category, limit=limit), timeout=30.0
+            service.get_ranking(category, limit=limit, regular_session_only=regular_session_only),
+            timeout=30.0,
         )
     except asyncio.TimeoutError:
         ctx.logger.warning(f"[overseas_market] 미국 랭킹 조회 타임아웃 ({category}, 30s 초과)")

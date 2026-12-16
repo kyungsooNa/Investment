@@ -405,6 +405,28 @@ async def test_ranking_market_open_false_without_gate(ranking_service):
     assert (await ranking_service.get_ranking("rise"))["market_open"] is False
 
 
+async def test_regular_session_ranking_fetches_quotes_only_after_open(universe, ranking_provider):
+    market_open = False
+    service = OverseasMarketStatsService(
+        universe_factory=lambda: universe,
+        provider=ranking_provider,
+        market_open_fn=lambda: market_open,
+    )
+
+    closed = await service.get_ranking("trading_value", limit=2, regular_session_only=True)
+
+    assert closed == {"fx_rate": None, "items": [], "updated_at": None, "market_open": False}
+    ranking_provider.fetch_snapshots.assert_not_awaited()
+    ranking_provider.fetch_usdkrw.assert_not_awaited()
+
+    market_open = True
+    opened = await service.get_ranking("trading_value", limit=2, regular_session_only=True)
+
+    assert opened["market_open"] is True
+    assert len(opened["items"]) == 2
+    ranking_provider.fetch_snapshots.assert_awaited_once()
+
+
 
 def _valued(symbol, pe, pb, eps=1.0):
     return UsQuoteSnapshot(

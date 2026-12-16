@@ -1,32 +1,41 @@
 {% extends "base.html" %}
 
 {% block content %}
+    <link rel="stylesheet" href="/static/css/overseas_ranking.css?v=1">
     <div id="section-overseas-ranking" class="section">
-        <div class="card">
-            <h2>미국 상위 종목 랭킹</h2>
-            <p class="small">
-                S&amp;P 500 구성종목 기준입니다. 외국인·기관·개인 수급 랭킹은 KRX 전용 데이터라 미국장에서는 제공되지 않습니다.
-            </p>
-            <p class="small">
-                <span id="overseas-ranking-updated-at" aria-live="polite">최신 업데이트: --</span>
-                · 미국 정규장 중 5분마다 자동 갱신
-            </p>
-            <div class="form-row">
-                <button class="btn ranking-tab active" data-category="rise" onclick="loadOverseasRanking('rise')">상승률</button>
-                <button class="btn ranking-tab" data-category="fall" onclick="loadOverseasRanking('fall')">하락률</button>
-                <button class="btn ranking-tab" data-category="volume" onclick="loadOverseasRanking('volume')">거래량</button>
-                <button class="btn ranking-tab" data-category="trading_value" onclick="loadOverseasRanking('trading_value')">거래대금</button>
+        <section class="overseas-ranking-card" aria-labelledby="overseas-ranking-title">
+            <h2 id="overseas-ranking-title">장중 특징주</h2>
+            <div class="overseas-ranking-toolbar">
+                <div class="overseas-ranking-tabs" role="group" aria-label="상위 10개 랭킹 기준">
+                    <button type="button" data-category="rise" aria-pressed="false" onclick="showOverseasRankingTopTen('rise')">상승률 10</button>
+                    <button type="button" data-category="volume" aria-pressed="false" onclick="showOverseasRankingTopTen('volume')">거래량 10</button>
+                    <button type="button" data-category="trading_value" aria-pressed="true" onclick="showOverseasRankingTopTen('trading_value')">거래대금 10</button>
+                </div>
+                <details id="overseas-ranking-details" ontoggle="toggleOverseasRankingDetails(this)">
+                    <summary>전체 랭킹</summary>
+                    <div class="overseas-ranking-options" role="group" aria-label="전체 랭킹 기준">
+                        <button type="button" data-category="rise" aria-pressed="false" onclick="loadOverseasRanking('rise')">상승률</button>
+                        <button type="button" data-category="fall" aria-pressed="false" onclick="loadOverseasRanking('fall')">하락률</button>
+                        <button type="button" data-category="volume" aria-pressed="false" onclick="loadOverseasRanking('volume')">거래량</button>
+                        <button type="button" data-category="trading_value" aria-pressed="false" onclick="loadOverseasRanking('trading_value')">거래대금</button>
+                    </div>
+                    <div class="overseas-ranking-options" role="group" aria-label="전체 랭킹 조회 건수">
+                        <button type="button" data-limit="30" aria-pressed="false" onclick="setOverseasRankingLimit(30)">상위 30</button>
+                        <button type="button" data-limit="50" aria-pressed="false" onclick="setOverseasRankingLimit(50)">상위 50</button>
+                        <button type="button" data-limit="100" aria-pressed="false" onclick="setOverseasRankingLimit(100)">상위 100</button>
+                    </div>
+                </details>
             </div>
-            <div class="form-row">
-                <button class="btn ranking-limit active" data-limit="30" onclick="setOverseasRankingLimit(30)">상위 30</button>
-                <button class="btn ranking-limit" data-limit="50" onclick="setOverseasRankingLimit(50)">상위 50</button>
-                <button class="btn ranking-limit" data-limit="100" onclick="setOverseasRankingLimit(100)">상위 100</button>
-            </div>
-        </div>
-        <div id="overseas-ranking-result"></div>
+            <div id="overseas-ranking-result" role="region" aria-label="미국장 랭킹 결과" tabindex="0"></div>
+            <footer class="overseas-ranking-footer">
+                <p>S&amp;P 500 기준 · 미국 정규장 중 5분마다 자동 갱신</p>
+                <p id="overseas-ranking-updated-at" aria-live="polite">최신 업데이트: --</p>
+                <p>거래대금은 현재가 × 누적 거래량으로 계산한 추정치입니다.</p>
+            </footer>
+        </section>
     </div>
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/js/overseas_ranking.js?v=4"></script>
+<script src="/static/js/overseas_ranking.js?v=5"></script>
 {% endblock %}
