@@ -60,8 +60,8 @@
     "sha256": "908e550e5dd749b3bfcbb72c12c8188bbd5de90f33b43b222b743e918a6dbf7e"
   },
   "js/marketcap.js": {
-    "version": 3,
-    "sha256": "19b9c3d254a11a6188adcaa7da60e5ce19c51442b3b9330dfa1f4b50189051a3"
+    "version": 4,
+    "sha256": "626e3c8b08835c31f674bd3da44ea4b1c820fee2a5424ff53e2b77bfc35ddd68"
   },
   "js/notifications.js": {
     "version": 5,
@@ -76,20 +76,20 @@
     "sha256": "359789ee25619c02c06c8cda0649926bc2ab46bfdb91cfdac500c221c645ccea"
   },
   "js/overseas.js": {
-    "version": 16,
-    "sha256": "85ec9681f4faceb126f11da09bd41d8e198ad06b5a57308688b30006689259f5"
+    "version": 17,
+    "sha256": "c2a4717f239956c50e615ffc645be01bb7fd5f3ce522e144e974ec67171bbbf0"
   },
   "js/overseas_autocomplete.js": {
     "version": 3,
     "sha256": "f2601bfe82d104885aa3003d2c60e76b3a749773e1443342e9712252d969bdeb"
   },
   "js/overseas_marketcap.js": {
-    "version": 3,
-    "sha256": "b161830bcc4840c6b032c0dea82536a0d8552fc80348a256c7484001a4283170"
+    "version": 4,
+    "sha256": "9ebb10a81aee27f47e9df9a2e16651ab2afb3db9b8a2475264847d97dd024a98"
   },
   "js/overseas_ranking.js": {
-    "version": 6,
-    "sha256": "22f41a2c2e4d074bb5bf22af4986c5004181f2e4816691d40b17b94449702ff7"
+    "version": 7,
+    "sha256": "576764b470601ab08431dfe0f778262ed8a869dcd3ab1938019bc1e887bb0c70"
   },
   "js/overseas_stock.js": {
     "version": 6,
@@ -108,8 +108,8 @@
     "sha256": "f843605edcf4062f4a9442c895cb536ac07ec565ec4ff3829dffa68d23d30e12"
   },
   "js/ranking.js": {
-    "version": 10,
-    "sha256": "5cfd28aae05ddc1b1169ff7ed4f6d35435ba8299d9175bd0b252f1dac9164306"
+    "version": 11,
+    "sha256": "df8fdc60919b340cd307c40bfb26686749bf4cc47e8f39e0298b1481c0f923f8"
   },
   "js/scheduler.js": {
     "version": 16,
@@ -136,8 +136,8 @@
     "sha256": "f62273517e2527b6807cac7c843f69938aea3e6271f868121a3891212dab38a6"
   },
   "js/virtual.js": {
-    "version": 6,
-    "sha256": "775df938c75cd045c801a84bddca8f5a22401fe6f783b16511fc26727b507a52"
+    "version": 7,
+    "sha256": "4049b7f4abe58706591bda80f5d1e8c122484f56a046721c768fa51e683d0262"
   },
   "js/virtual_chart.js": {
     "version": 9,

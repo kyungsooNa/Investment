@@ -87,7 +87,7 @@ function _renderOverseasRanking(div, data, category) {
         return `
             <tr>
                 <td>${escapeHtml(row.rank)}</td>
-                <td class="overseas-ranking-stock">${stock}</td>
+                <td class="overseas-ranking-stock" data-valuation-code="${symbol}">${stock}</td>
                 <td>${escapeHtml(row.sector || '-')}</td>
                 <td>${_rankUsdPrice(row.price)}</td>
                 <td class="${rate.color}">${rate.text}</td>
@@ -119,6 +119,7 @@ function _renderOverseasRanking(div, data, category) {
         </div>
     `;
     div.querySelector('.table-container').scrollLeft = scrollLeft;
+    if (typeof ValuationBadge !== 'undefined') ValuationBadge.attachToRows(div, 'overseas');
 }
 
 async function loadOverseasRanking(category = _overseasRankCategory, { autoRefresh = false } = {}) {

@@ -167,4 +167,41 @@ test("기간수급 수집 중에는 진행률 퍼센트를 표시한다", async 
   assert(text.includes("집계: 310"), `집계 건수가 표시되지 않음: ${text}`);
 });
 
+function stubBadge(window) {
+  const attached = [];
+  window.ValuationBadge = { attachToRows: (el, market) => { attached.push({ el, market }); } };
+  return attached;
+}
+
+for (const [category, extra] of [
+  ["volume", {}],
+  ["investor_period", { industry: "반도체" }],
+  ["ytd", { name: "삼성전자", ytd_return_rate: "10", base_price: "60000", current_price: "70000" }],
+]) {
+  test(`랭킹 표(${category}) 종목명 칸에 밸류에이션 배지를 붙인다`, async () => {
+    const window = makeWindow();
+    const attached = stubBadge(window);
+    window.__extra = extra;
+    window.eval(`_rankingCurrentCategory = "${category}"; Object.assign(_rankingData[0], window.__extra); renderRankingTable();`);
+
+    const div = window.document.getElementById("ranking-result");
+    const cell = div.querySelector('.table-container .domestic-ranking-table td[data-valuation-code="005930"]');
+    assert(cell && cell.querySelector(".stock-link"), "종목명 칸에 data-valuation-code 가 있어야 함");
+    assert(attached.length === 1 && attached[0].el === div && attached[0].market === "domestic",
+      "그린 표에 국내 배지를 붙여야 함");
+  });
+}
+
+test("테마 주도주 종목에 밸류에이션 배지를 붙인다", async () => {
+  const window = makeWindow();
+  const attached = stubBadge(window);
+  window.renderThemeLeaders([{ normalized_name: "반도체", leaders: [{ code: "005930", name: "삼성전자", current_price: "70000", change_rate: "1.2" }] }], "");
+
+  const div = window.document.getElementById("ranking-result");
+  const holder = div.querySelector('[data-valuation-code="005930"]');
+  assert(holder && holder.querySelector(".stock-link"), "주도주 종목명에 data-valuation-code 가 있어야 함");
+  assert(attached.length === 1 && attached[0].el === div && attached[0].market === "domestic",
+    "주도주 목록에 국내 배지를 붙여야 함");
+});
+
 await run();
