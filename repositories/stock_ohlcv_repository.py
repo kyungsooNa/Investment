@@ -250,18 +250,14 @@ class StockOhlcvRepository:
     def update_today_candle(self, code: str, current_price: float, volume: int = 0):
         """
         WebSocket 틱 데이터로 당일 OHLCV 캔들을 갱신합니다.
-        - ohlcv_today가 있으면 해당 캔들 업데이트
-        - ohlcv_today가 없으면 마지막 historical 캔들을 업데이트 (기존 동작 유지)
+        ohlcv_today가 있는 경우에만 갱신하고 확정 일봉은 보존한다.
+        당일 캔들이 없는 경우 MarketDataService가 현재가로 구성한다.
         """
         cached = self._ohlcv_cache.get(code, count_stats=False, item_type="update_tick")
         if not cached:
             return
 
-        is_new_candle = cached.get("ohlcv_today") is not None
         target = cached.get("ohlcv_today")
-        if target is None and cached.get("ohlcv_historical"):
-            target = cached["ohlcv_historical"][-1]
-
         if target is None:
             return
 
@@ -278,7 +274,7 @@ class StockOhlcvRepository:
             self._cache_logger.log_today_candle(
                 code, before_price, current_price,
                 target.get("high"), target.get("low"),
-                is_new_candle,
+                True,
             )
 
     async def upsert_ohlcv(self, records: List[Dict]):

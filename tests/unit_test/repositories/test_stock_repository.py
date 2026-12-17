@@ -279,8 +279,8 @@ def test_update_realtime_data_empty_cache(repo):
     assert cached["output"]["acml_vol"] == "500"
 
 
-def test_update_realtime_data_updates_ohlcv(repo):
-    """실시간 틱 데이터 수신 시 당일 OHLCV 캔들의 고/저/종가/거래량이 갱신되는지 검증합니다."""
+def test_update_realtime_data_preserves_completed_ohlcv(repo):
+    """실시간 틱은 현재가 캐시를 갱신하고 확정 일봉은 보존한다."""
     ohlcv_entry = {
         "ohlcv_historical": [
             {"date": "20250101", "open": 70000, "high": 71000, "low": 69000, "close": 70500, "volume": 1000},
@@ -292,21 +292,23 @@ def test_update_realtime_data_updates_ohlcv(repo):
     }
     repo._ohlcv_repo._ohlcv_cache.put("005930", ohlcv_entry)
 
-    # 틱 업데이트 1: 현재가 상승 (고가 갱신) — ohlcv_today가 없으므로 마지막 historical 캔들 업데이트
+    # 당일 캔들이 없는 경우에도 전일의 고가·종가·거래량은 보존한다.
     repo.update_realtime_data("005930", 72500.0, 2500)
     last_candle = repo._ohlcv_repo._ohlcv_cache.get("005930", count_stats=False)["ohlcv_historical"][-1]
-    assert last_candle["close"] == 72500.0
-    assert last_candle["high"] == 72500.0
+    assert last_candle["close"] == 71500
+    assert last_candle["high"] == 72000
     assert last_candle["low"] == 70500
-    assert last_candle["volume"] == 2500
+    assert last_candle["volume"] == 2000
 
-    # 틱 업데이트 2: 현재가 하락 (저가 갱신)
+    # 현재가가 하락해도 확정 저가를 변경하지 않는다.
     repo.update_realtime_data("005930", 70000.0, 3000)
     last_candle = repo._ohlcv_repo._ohlcv_cache.get("005930", count_stats=False)["ohlcv_historical"][-1]
-    assert last_candle["close"] == 70000.0
-    assert last_candle["high"] == 72500.0
-    assert last_candle["low"] == 70000.0
-    assert last_candle["volume"] == 3000
+    assert last_candle["close"] == 71500
+    assert last_candle["high"] == 72000
+    assert last_candle["low"] == 70500
+    assert last_candle["volume"] == 2000
+    assert repo.get_current_price("005930")["output"]["stck_prpr"] == "70000"
+    assert repo.get_current_price("005930")["output"]["acml_vol"] == "3000"
 
 
 def test_update_realtime_data_updates_ohlcv_today(repo):

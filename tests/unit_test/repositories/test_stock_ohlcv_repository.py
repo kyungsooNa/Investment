@@ -988,34 +988,36 @@ class TestUpdateTodayCandle:
         repo.update_today_candle("A001", 50000)  # should not raise
 
     @pytest.mark.asyncio
-    async def test_updates_historical_last_when_no_today(self, repo):
-        """ohlcv_today=None 이면 ohlcv_historical 마지막 캔들을 업데이트한다."""
-        repo._ohlcv_cache.put("A001", {
-            "ohlcv_historical": [{"date": "20260414", "open": 100, "high": 110, "low": 90, "close": 100, "volume": 500}],
-            "ohlcv_today": None,
-            "historical_complete": True,
-            "last_loaded": 0,
-        })
-        repo.update_today_candle("A001", 120)
-        entry = repo._ohlcv_cache.get("A001", count_stats=False, item_type="test")
-        assert entry["ohlcv_historical"][-1]["close"] == 120
-        assert entry["ohlcv_historical"][-1]["high"] == 120
+    async def test_preserves_completed_candle_when_no_today(self, repo):
+        """전일 일봉만 캐시된 상태에서 실시간 틱이 확정 일봉을 바꾸지 않는다."""
+        await repo.upsert_ohlcv([
+            {"code": "A001", "date": "20260414", "open": 100, "high": 110,
+             "low": 90, "close": 100, "volume": 500},
+        ])
+        await repo.get_stock_data("A001", ohlcv_limit=1)
+
+        repo.update_today_candle("A001", 120, volume=800)
+
+        cached = await repo.get_stock_data("A001", ohlcv_limit=1)
+        assert cached["ohlcv"] == await repo.get_ohlcv_until("A001", end_date="20260414", limit=1)
+        assert cached["ohlcv"][0]["high"] == 110
 
     def test_updates_volume_and_low_when_price_drops(self, repo):
         """가격 하락 + volume > 0 → low와 volume이 갱신된다 (L237, L241 커버)."""
         repo._ohlcv_cache.put("A001", {
             "ohlcv_historical": [{"date": "20260414", "open": 100, "high": 110, "low": 90, "close": 100, "volume": 500}],
-            "ohlcv_today": None,
+            "ohlcv_today": {"date": "20260415", "open": 100, "high": 110, "low": 90, "close": 100, "volume": 500},
             "historical_complete": True,
             "last_loaded": 0,
         })
         repo.update_today_candle("A001", current_price=50, volume=800)
         entry = repo._ohlcv_cache.get("A001", count_stats=False, item_type="test")
-        candle = entry["ohlcv_historical"][-1]
+        candle = entry["ohlcv_today"]
         assert candle["close"] == 50
         assert candle["low"] == 50    # 50 < 90 → low 갱신
         assert candle["volume"] == 800  # volume > 0 → 갱신
         assert candle["high"] == 110   # 50 < 110 → high 불변
+        assert entry["ohlcv_historical"][-1]["close"] == 100
 
 
 # ── get_ohlcv_summary ────────────────────────────────────────────────────────
@@ -1181,7 +1183,7 @@ class TestCacheLoggerPaths:
         repo, logger = repo_with_logger
         repo._ohlcv_cache.put("A001", {
             "ohlcv_historical": [{"date": "20260414", "open": 100, "high": 110, "low": 90, "close": 100, "volume": 500}],
-            "ohlcv_today": None,
+            "ohlcv_today": {"date": "20260415", "open": 100, "high": 110, "low": 90, "close": 100, "volume": 500},
             "historical_complete": True,
             "last_loaded": 0,
         })
