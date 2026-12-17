@@ -4,8 +4,8 @@
     "sha256": "10cf455d299e0426f41e9e1292c636cee1fe5de28adf9dc037fed2bebe4d4889"
   },
   "css/overseas_ranking.css": {
-    "version": 1,
-    "sha256": "c42fcaff22bd89720f229e442485ff3b2e246bb125af603ae812227867cfc194"
+    "version": 2,
+    "sha256": "275698d04e9d24c897f3831506f3aabcae0573273e15a4e99a9f9fb1872efdc0"
   },
   "css/style.css": {
     "version": 34,
@@ -84,8 +84,8 @@
     "sha256": "b161830bcc4840c6b032c0dea82536a0d8552fc80348a256c7484001a4283170"
   },
   "js/overseas_ranking.js": {
-    "version": 5,
-    "sha256": "8e925b9026e24b2bafaf9c8ba8a529f95f78381be28285631f1cdb40555996aa"
+    "version": 6,
+    "sha256": "22f41a2c2e4d074bb5bf22af4986c5004181f2e4816691d40b17b94449702ff7"
   },
   "js/overseas_stock.js": {
     "version": 5,

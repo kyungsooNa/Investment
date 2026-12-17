@@ -1,11 +1,11 @@
 /* view/web/static/js/overseas_ranking.js — 미국 상위 종목 랭킹 (S&P 500 유니버스) */
 
-const OVERSEAS_RANKING_SUMMARY_LIMIT = 10;
-const OVERSEAS_RANKING_DEFAULT_CATEGORY = 'trading_value';
+const OVERSEAS_RANKING_DEFAULT_LIMIT = 30;
+const OVERSEAS_RANKING_DEFAULT_CATEGORY = 'rise';
 let _overseasRankRequestSequence = 0;
 let _overseasRankRequestPending = false;
 let _overseasRankCategory = OVERSEAS_RANKING_DEFAULT_CATEGORY;
-let _overseasRankLimit = OVERSEAS_RANKING_SUMMARY_LIMIT;
+let _overseasRankLimit = OVERSEAS_RANKING_DEFAULT_LIMIT;
 
 // 시가총액 화면과 같은 5분 주기. 스냅샷은 시총·히트맵과 공유 캐시라 외부 호출을 크게 늘리지 않는다.
 const OVERSEAS_RANKING_REFRESH_MS = 5 * 60 * 1000;
@@ -61,7 +61,7 @@ function _formatRankUpdatedAt(value) {
     return `최신 업데이트: ${date.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} (KST)`;
 }
 
-function _renderOverseasRanking(div, data, category, compact) {
+function _renderOverseasRanking(div, data, category) {
     const items = Array.isArray(data.items) ? data.items.filter(item => item && typeof item === 'object') : [];
     const updatedAt = document.getElementById('overseas-ranking-updated-at');
     if (updatedAt) updatedAt.textContent = _formatRankUpdatedAt(data.updated_at);
@@ -70,10 +70,7 @@ function _renderOverseasRanking(div, data, category, compact) {
         return;
     }
 
-    const showVolume = category === 'volume';
-    const maxValue = compact && !showVolume
-        ? Math.max(0, ...items.map(row => _rankNumber(row.trading_value_usd) ?? 0))
-        : 0;
+    const maxValue = Math.max(0, ...items.map(row => _rankNumber(row.trading_value_usd) ?? 0));
     const rows = items.map(row => {
         const rate = _rankRate(row.change_rate);
         const amount = _rankUsdAmount(row.trading_value_usd);
@@ -89,34 +86,39 @@ function _renderOverseasRanking(div, data, category, compact) {
         `);
         return `
             <tr>
-                ${compact ? '' : `<td>${escapeHtml(row.rank)}</td>`}
+                <td>${escapeHtml(row.rank)}</td>
                 <td class="overseas-ranking-stock">${stock}</td>
-                ${compact ? '' : `<td>${escapeHtml(row.sector || '-')}</td>`}
+                <td>${escapeHtml(row.sector || '-')}</td>
                 <td>${_rankUsdPrice(row.price)}</td>
                 <td class="${rate.color}">${rate.text}</td>
-                ${!compact || showVolume ? `<td>${_rankCount(row.volume)}</td>` : ''}
-                ${!compact || !showVolume ? `<td><span class="overseas-ranking-amount">${bar}<span>${amount}</span></span></td>` : ''}
+                <td>${_rankCount(row.volume)}</td>
+                <td><span class="overseas-ranking-amount">${bar}<span>${amount}</span></span></td>
             </tr>
         `;
     }).join('');
 
-    const scrollTop = div.scrollTop;
+    const scrollLeft = div.querySelector('.table-container')?.scrollLeft || 0;
+    const title = `${escapeHtml(OVERSEAS_RANK_LABELS[category] || category)} 상위 ${items.length}종목`;
     div.innerHTML = `
-        <table class="overseas-ranking-table ${compact ? 'overseas-ranking-table-compact' : ''}"
-            aria-label="${escapeHtml(OVERSEAS_RANK_LABELS[category] || category)} 상위 ${items.length}종목">
-            <thead><tr>
-                ${compact ? '' : '<th scope="col">순위</th>'}
-                <th scope="col" class="overseas-ranking-stock">종목</th>
-                ${compact ? '' : '<th scope="col">섹터</th>'}
-                <th scope="col">현재가</th>
-                <th scope="col">등락률</th>
-                ${!compact || showVolume ? '<th scope="col">거래량</th>' : ''}
-                ${!compact || !showVolume ? '<th scope="col">거래대금</th>' : ''}
-            </tr></thead>
-            <tbody>${rows}</tbody>
-        </table>
+        <div class="card overseas-ranking-result-card">
+            <h3 id="overseas-ranking-table-title">${title}</h3>
+            <div class="table-container" role="region" aria-label="미국장 랭킹 결과" tabindex="0">
+                <table class="data-table overseas-ranking-table" aria-labelledby="overseas-ranking-table-title">
+                    <thead><tr>
+                        <th scope="col">순위</th>
+                        <th scope="col" class="overseas-ranking-stock">심볼·종목명</th>
+                        <th scope="col">섹터</th>
+                        <th scope="col">현재가</th>
+                        <th scope="col">등락률</th>
+                        <th scope="col">거래량</th>
+                        <th scope="col">거래대금</th>
+                    </tr></thead>
+                    <tbody>${rows}</tbody>
+                </table>
+            </div>
+        </div>
     `;
-    div.scrollTop = scrollTop;
+    div.querySelector('.table-container').scrollLeft = scrollLeft;
 }
 
 async function loadOverseasRanking(category = _overseasRankCategory, { autoRefresh = false } = {}) {
@@ -126,13 +128,11 @@ async function loadOverseasRanking(category = _overseasRankCategory, { autoRefre
     const requestSequence = ++_overseasRankRequestSequence;
     const isLatestRequest = () => requestSequence === _overseasRankRequestSequence;
     const limit = _overseasRankLimit;
-    const compact = limit === OVERSEAS_RANKING_SUMMARY_LIMIT;
     _overseasRankCategory = category;
     _overseasRankRequestPending = true;
 
     document.querySelectorAll('#section-overseas-ranking [data-category]').forEach(button => {
-        const summaryButton = Boolean(button.closest('.overseas-ranking-tabs'));
-        button.setAttribute('aria-pressed', summaryButton === compact && button.dataset.category === category);
+        button.setAttribute('aria-pressed', button.dataset.category === category);
     });
     document.querySelectorAll('#section-overseas-ranking [data-limit]').forEach(button => {
         button.setAttribute('aria-pressed', Number(button.dataset.limit) === limit);
@@ -140,7 +140,6 @@ async function loadOverseasRanking(category = _overseasRankCategory, { autoRefre
 
     if (!autoRefresh) {
         showLoading(div, '미국 랭킹 조회 중...');
-        div.scrollTop = 0;
     }
     const reportError = message => {
         if (!autoRefresh) showError(div, message);
@@ -164,7 +163,7 @@ async function loadOverseasRanking(category = _overseasRankCategory, { autoRefre
             return;
         }
         if (autoRefresh && json.data?.market_open === false) return;
-        _renderOverseasRanking(div, json.data || {}, category, compact);
+        _renderOverseasRanking(div, json.data || {}, category);
     } catch (e) {
         console.error('[overseas-ranking] 랭킹 조회 오류', e);
         if (!isLatestRequest()) return;
@@ -177,24 +176,8 @@ async function loadOverseasRanking(category = _overseasRankCategory, { autoRefre
 }
 
 function setOverseasRankingLimit(limit) {
-    _overseasRankLimit = limit;
+    _overseasRankLimit = Number(limit) || OVERSEAS_RANKING_DEFAULT_LIMIT;
     void loadOverseasRanking(_overseasRankCategory);
-}
-
-function showOverseasRankingTopTen(category) {
-    document.getElementById('overseas-ranking-details').open = false;
-    _overseasRankLimit = OVERSEAS_RANKING_SUMMARY_LIMIT;
-    void loadOverseasRanking(category);
-}
-
-function toggleOverseasRankingDetails(details) {
-    const compact = _overseasRankLimit === OVERSEAS_RANKING_SUMMARY_LIMIT;
-    if (details.open && compact) {
-        setOverseasRankingLimit(30);
-    } else if (!details.open && !compact) {
-        const category = _overseasRankCategory === 'fall' ? OVERSEAS_RANKING_DEFAULT_CATEGORY : _overseasRankCategory;
-        showOverseasRankingTopTen(category);
-    }
 }
 
 async function _overseasRankingRefreshTick() {
@@ -215,7 +198,8 @@ function _stopOverseasRankingAutoRefresh() {
 }
 
 function initOverseasRankingPage() {
-    showOverseasRankingTopTen(OVERSEAS_RANKING_DEFAULT_CATEGORY);
+    _overseasRankLimit = OVERSEAS_RANKING_DEFAULT_LIMIT;
+    void loadOverseasRanking(OVERSEAS_RANKING_DEFAULT_CATEGORY);
     _stopOverseasRankingAutoRefresh();  // pjax 재진입 시 타이머가 겹쳐 걸리지 않게 한다.
     _overseasRankRefreshTimer = setInterval(_overseasRankingRefreshTick, OVERSEAS_RANKING_REFRESH_MS);
 }
