@@ -47,6 +47,24 @@ async def test_upsert_and_query(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_get_ratings_before_date_uses_latest_completed_snapshot(tmp_path):
+    repo = RSRatingRepository(db_path=str(tmp_path / "rs.db"))
+    try:
+        await repo.upsert_batch([
+            {"trade_date": "20261203", "code": "005930", "rs_rating": 85, "weighted_rs": 0.8},
+            {"trade_date": "20261207", "code": "005930", "rs_rating": 65, "weighted_rs": 0.6},
+            {"trade_date": "20261208", "code": "005930", "rs_rating": 99, "weighted_rs": 1.0},
+        ])
+
+        assert await repo.get_by_date("20261207", before=True) == {"005930": 85}
+        assert await repo.get_by_date("20261206", before=True) == {"005930": 85}
+        assert await repo.get_by_date("20261203", before=True) == {}
+        assert await repo.get_by_date("20261207") == {"005930": 65}
+    finally:
+        await repo.close()
+
+
+@pytest.mark.asyncio
 async def test_get_by_code_limit(tmp_path):
     db = str(tmp_path / "rs2.db")
     repo = RSRatingRepository(db_path=db)

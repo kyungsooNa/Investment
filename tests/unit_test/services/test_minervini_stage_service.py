@@ -274,6 +274,32 @@ class TestHelpers:
         assert svc.describe_stage(9) == "Stage 9"
 
 
+class TestGetStagesBeforeDate:
+    async def test_reads_only_latest_completed_snapshot(self):
+        stock_repo = AsyncMock()
+        stock_repo.get_latest_trade_date_before.return_value = "20261203"
+        stock_repo.get_prices_by_date.return_value = [
+            {"code": "005930", "minervini_stage": 2},
+            {"code": "000660", "minervini_stage": 4},
+            {"code": "000001", "minervini_stage": 0},
+            {"code": "000002", "minervini_stage": None},
+        ]
+        service = _make_svc(stock_repository=stock_repo)
+
+        assert await service.get_stages_before_date("20261207") == {"005930": 2, "000660": 4}
+        stock_repo.get_latest_trade_date_before.assert_awaited_once_with("20261207")
+        stock_repo.get_prices_by_date.assert_awaited_once_with("20261203")
+
+    async def test_missing_snapshot_keeps_stage_unknown(self):
+        stock_repo = AsyncMock()
+        stock_repo.get_latest_trade_date_before.return_value = None
+        service = _make_svc(stock_repository=stock_repo)
+
+        assert await service.get_stages_before_date("20261207") == {}
+        stock_repo.get_prices_by_date.assert_not_awaited()
+        assert await _make_svc().get_stages_before_date("20261207") == {}
+
+
 class TestGetStage2List:
 
     @pytest.mark.asyncio

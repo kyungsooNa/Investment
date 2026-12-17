@@ -70,6 +70,25 @@ class MinerviniStageService:
 
     # ── 공개 비동기 메서드 ─────────────────────────────────────────────────
 
+    async def get_stages_before_date(self, trade_date: str) -> dict[str, int]:
+        """진입일 이전 최신 거래일에 확정된 종목별 Stage를 조회한다."""
+        if self._stock_repository is None:
+            return {}
+
+        try:
+            completed_date = await self._stock_repository.get_latest_trade_date_before(trade_date)
+            if not completed_date:
+                return {}
+            rows = await self._stock_repository.get_prices_by_date(completed_date)
+            return {
+                row["code"]: row["minervini_stage"]
+                for row in rows
+                if row.get("code") and row.get("minervini_stage") in (1, 2, 3, 4)
+            }
+        except Exception as e:
+            self._logger.warning(f"[MinerviniStage] {trade_date} 이전 Stage 조회 실패: {e}")
+            return {}
+
     async def get_stage2_list(self):
         """Minervini Stage 2 종목 목록을 조회한다.
 

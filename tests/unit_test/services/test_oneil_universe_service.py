@@ -794,6 +794,69 @@ async def test_build_daily_surge_pool_logic(mock_deps):
         assert "B" in pool_b     # 분석 통과
         assert len(pool_b) == 1
 
+async def test_daily_surge_pool_uses_completed_session_ratings_and_stages(mock_deps):
+    _, sqs, indicator, mapper, tm, logger = mock_deps
+    tm.get_current_kst_time.return_value = datetime(2026, 12, 7, 10, 0)
+    rs_service = AsyncMock()
+    rs_service.get_ratings_by_date.return_value = ResCommonResponse(
+        rt_cd="0", msg1="OK", data={"005930": 95}
+    )
+    minervini = AsyncMock()
+    minervini.get_stages_before_date.return_value = {"005930": 2}
+    service = OneilUniverseService(
+        sqs, indicator, mapper, tm, logger=logger,
+        rs_rating_service=rs_service, minervini_service=minervini,
+    )
+    sqs.get_top_trading_value_stocks.return_value = ResCommonResponse(
+        rt_cd="0", msg1="OK", data=[{"mksc_shrn_iscd": "005930", "hts_kor_isnm": "Samsung"}]
+    )
+    sqs.get_top_rise_fall_stocks.return_value = ResCommonResponse(rt_cd="0", msg1="OK", data=[])
+    sqs.get_top_volume_stocks.return_value = ResCommonResponse(rt_cd="0", msg1="OK", data=[])
+    item = OSBWatchlistItem(
+        code="005930", name="Samsung", market="KOSPI",
+        high_20d=100, ma_20d=90, ma_50d=80, avg_vol_20d=1000,
+        bb_width_min_20d=1, prev_bb_width=1, w52_hgpr=110,
+        avg_trading_value_5d=10000000000, source="pool_b",
+    )
+
+    with patch.object(service, "_analyze_surge_candidate", new_callable=AsyncMock, return_value=item):
+        pool = await service._build_daily_surge_pool()
+
+    rs_service.get_ratings_by_date.assert_awaited_once_with("20261207", before=True)
+    minervini.get_stages_before_date.assert_awaited_once_with("20261207")
+    assert pool["005930"].rs_rating == 95
+    assert pool["005930"].minervini_stage == 2
+
+
+async def test_loaded_premium_candidates_recover_missing_ratings_and_stages(mock_deps):
+    _, sqs, indicator, mapper, tm, logger = mock_deps
+    tm.get_current_kst_time.return_value = datetime(2026, 12, 7, 10, 0)
+    rs_service = AsyncMock()
+    rs_service.get_ratings_by_date.return_value = ResCommonResponse(
+        rt_cd="0", msg1="OK", data={"005930": 95}
+    )
+    minervini = AsyncMock()
+    minervini.get_stages_before_date.return_value = {"005930": 2}
+    service = OneilUniverseService(
+        sqs, indicator, mapper, tm, logger=logger,
+        rs_rating_service=rs_service, minervini_service=minervini,
+    )
+    item = OSBWatchlistItem(
+        code="005930", name="Samsung", market="KOSPI",
+        high_20d=100, ma_20d=90, ma_50d=80, avg_vol_20d=1000,
+        bb_width_min_20d=1, prev_bb_width=1, w52_hgpr=110,
+        avg_trading_value_5d=10000000000,
+    )
+    with patch.object(service, "_load_premium_stocks", return_value=[item]), \
+         patch.object(service, "_build_daily_surge_pool", new_callable=AsyncMock, return_value={}), \
+         patch.object(service, "_filter_blocked_security_status", new_callable=AsyncMock, return_value={item.code: item}):
+        await service._build_watchlist()
+
+    assert service._watchlist[item.code].rs_rating == 95
+    assert service._watchlist[item.code].minervini_stage == 2
+    assert item.total_score == item.rs_score + 20
+
+
 def test_extract_op_profit_growth_logic(mock_deps):
     """_extract_op_profit_growth: 다양한 데이터 포맷 처리 검증."""
     _, sqs, indicator, mapper, tm, logger = mock_deps
@@ -1576,7 +1639,7 @@ async def test_analyze_surge_candidate_slices_today_candle(mock_deps):
     
     sqs.get_recent_daily_ohlcv.return_value = ResCommonResponse(rt_cd="0", msg1="OK", data=ohlcv)
     sqs.get_current_price.return_value = ResCommonResponse(
-        rt_cd="0", msg1="OK", data={"output": create_mock_stock_info({"w52_hgpr": "1200", "hts_avls": "3000", "stck_prpr": "2000"})}
+        rt_cd="0", msg1="OK", data={"output": create_mock_stock_info({"w52_hgpr": "1200", "hts_avls": "3000", "stck_prpr": "2000", "stck_hgpr": "2050", "acml_vol": "900000000"})}
     )
     indicator.calc_bb_widths_sync.return_value = [20.0] * 90
     indicator.calc_rs_sync.return_value = 10.0
@@ -1592,6 +1655,8 @@ async def test_analyze_surge_candidate_slices_today_candle(mock_deps):
     passed_ohlcv = indicator.calc_bb_widths_sync.call_args[0][0]
     assert len(passed_ohlcv) == 100
     assert passed_ohlcv[-1]["date"] != today_str
+    assert item.high_20d == 1199
+    assert item.avg_vol_20d == 100000000
 
 
 def test_generation_progress_returns_snapshot_copy(mock_deps):
@@ -1694,6 +1759,8 @@ async def test_analyze_surge_candidate_success_with_dict_output(mock_deps):
     assert item.market == "KOSPI"
     assert item.market_cap == 80000000000000
     assert item.w52_hgpr == 1500
+    assert item.high_20d == 1455
+    assert item.avg_vol_20d == 100000000
     passed_ohlcv = indicator.calc_bb_widths_sync.call_args[0][0]
     assert passed_ohlcv[-1]["date"] != "20250102"
 
