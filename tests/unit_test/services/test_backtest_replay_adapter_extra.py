@@ -64,7 +64,7 @@ async def test_get_stock_conclusion_branches():
     assert r.rt_cd == ErrorCode.EMPTY_VALUES.value
 
     # create a fresh service to avoid cached empty rows from earlier call
-    sq.get_day_intraday_minutes_list = AsyncMock(return_value=[{"tday_rltv": "7"}])
+    sq.get_day_intraday_minutes_list = AsyncMock(return_value=[{"tday_rltv": "7", "stck_prpr": "10000", "cntg_vol": "10"}])
     svc2 = StockQueryBacktestReplayService(sq)
     svc2.set_backtest_date("20220101")
     r2 = await svc2.get_stock_conclusion("0001")
@@ -140,7 +140,7 @@ async def test_get_recent_daily_ohlcv_and_program_errors():
     sq.get_recent_daily_ohlcv.assert_awaited_with("0001", limit=60, end_date="20220105")
 
     # program provider returns ResCommonResponse with error -> pgtr_ntby_qty falls back to 0
-    rows = [{"stck_prpr": "100", "stck_bsop_date": "20220105", "stck_cntg_hour": "100000"}]
+    rows = [{"stck_prpr": "100", "cntg_vol": "10", "stck_bsop_date": "20220105", "stck_cntg_hour": "100000"}]
     sq.get_day_intraday_minutes_list = AsyncMock(return_value=rows)
     program = Mock()
     program.get_program_trade_by_stock_daily = AsyncMock(return_value=ResCommonResponse(rt_cd=ErrorCode.API_ERROR.value, msg1="err", data={}))
@@ -197,9 +197,9 @@ def test_policy_value_variants():
 
 
 @pytest.mark.asyncio
-async def test_build_current_price_prev_zero_and_program_success():
+async def test_build_current_price_defaults_previous_close_and_program_success():
     rows = [
-        {"stck_prpr": "0", "stck_bsop_date": "20220108", "stck_cntg_hour": "090000"},
+        {"stck_prpr": "100", "cntg_vol": "10", "stck_bsop_date": "20220108", "stck_cntg_hour": "090000"},
     ]
     sq = Mock()
     sq.get_day_intraday_minutes_list = AsyncMock(return_value=rows)
@@ -259,8 +259,8 @@ async def test_to_float_exception_and_to_int_none_and_first_valid_int_and_sortin
 
     # sorting check
     unsorted = [
-        {"stck_bsop_date": "20220111", "stck_cntg_hour": "100500"},
-        {"stck_bsop_date": "20220111", "stck_cntg_hour": "090000"},
+        {"stck_bsop_date": "20220111", "stck_cntg_hour": "100500", "stck_prpr": "100", "cntg_vol": "10"},
+        {"stck_bsop_date": "20220111", "stck_cntg_hour": "090000", "stck_prpr": "100", "cntg_vol": "10"},
     ]
     sq.get_day_intraday_minutes_list = AsyncMock(return_value=unsorted)
     svc.set_backtest_date("20220111")

@@ -29,7 +29,7 @@ def _quality_payload(
     quality=None,
 ):
     codes = codes or ["005930", "000660"]
-    intraday_minutes = intraday_minutes or {code: [{}] for code in codes}
+    intraday_minutes = intraday_minutes or {code: [{"price": 10000, "volume": 10}] for code in codes}
     program_trades = program_trades or {
         code: {"program_net_buy_qty": 1} for code in codes
     }
@@ -311,7 +311,7 @@ async def test_quality_gate_metrics_exposed_and_warned_when_capture_quality_fail
             },
             "row_counts": {"intraday_minutes": 1, "execution_strength": 2, "program_trades": 0},
         },
-        "intraday_minutes": {"005930": [{"stck_cntg_hour": "090000"}], "000660": []},
+        "intraday_minutes": {"005930": [{"stck_cntg_hour": "090000", "stck_prpr": "10000", "cntg_vol": "10"}], "000660": []},
         "execution_strength": {"005930": 120.0, "000660": 130.0},
         "program_trades": {"005930": None, "000660": None},
         "program_trades_intraday": {"005930": [], "000660": []},
@@ -354,6 +354,7 @@ async def test_quality_gate_metrics_exposed_and_warned_when_capture_quality_fail
         ],
         "warnings": [],
         "intraday_coverage_pct": 50.0,
+        "invalid_minute_codes": [],
         "program_overlay_coverage_pct": 0.0,
         "program_db_coverage_pct": 0.0,
         "program_intraday_db_coverage_pct": 0.0,
@@ -381,7 +382,7 @@ async def test_quality_gate_failure_emits_background_warning_notification(
             },
             "row_counts": {"intraday_minutes": 1, "execution_strength": 2, "program_trades": 0},
         },
-        "intraday_minutes": {"005930": [{}], "000660": []},
+        "intraday_minutes": {"005930": [{"price": 10000, "volume": 10}], "000660": []},
         "execution_strength": {"005930": 120.0, "000660": 130.0},
         "program_trades": {"005930": None, "000660": None},
         "program_trades_intraday": {"005930": [], "000660": []},
@@ -411,7 +412,7 @@ async def test_quality_gate_failure_emits_background_warning_notification(
         "20260702: intraday=50.0%, program=0.0%, program_db=0.0%, "
         "program_intraday=0.0%, "
         "orderbook_db=-, "
-        "empty_minutes=1 [000660], stale_dropped=2 [005930:2]",
+        "empty_minutes=1 [000660], invalid_minutes=0, stale_dropped=2 [005930:2]",
     )
     assert kwargs["metadata"]["issues"] == [
         "intraday_coverage_below_threshold",
@@ -421,6 +422,7 @@ async def test_quality_gate_failure_emits_background_warning_notification(
     ]
     assert kwargs["metadata"]["codes"] == 2
     assert kwargs["metadata"]["empty_minute_codes"] == ["000660"]
+    assert kwargs["metadata"]["invalid_minute_codes"] == []
     assert kwargs["metadata"]["stale_minute_rows_dropped"] == 2
     assert kwargs["metadata"]["stale_minute_rows_dropped_by_code"] == {"005930": 2}
     assert kwargs["metadata"]["program_fallback_codes"] == []
@@ -433,9 +435,9 @@ async def test_intraday_quality_failure_retries_once_before_warning(
     capture_service, universe_service, tmp_path
 ):
     first_payload = _quality_payload(
-        intraday_minutes={"005930": [{}], "000660": []},
+        intraday_minutes={"005930": [{"price": 10000, "volume": 10}], "000660": [{"price": 10000, "volume": 0}]},
         quality={
-            "empty_minute_codes": ["000660"],
+            "empty_minute_codes": [],
             "stale_minute_rows_dropped": {},
         },
     )
@@ -482,7 +484,7 @@ async def test_quality_gate_passes_without_warning_when_capture_quality_is_good(
             },
             "row_counts": {"intraday_minutes": 2, "execution_strength": 2, "program_trades": 2},
         },
-        "intraday_minutes": {"005930": [{}], "000660": [{}]},
+        "intraday_minutes": {code: [{"price": 10000, "volume": 10}] for code in ("005930", "000660")},
         "execution_strength": {"005930": 120.0, "000660": 130.0},
         "program_trades": {
             "005930": {"program_net_buy_qty": 1},
@@ -533,7 +535,7 @@ async def test_quality_gate_success_does_not_emit_notification(
             },
             "row_counts": {"intraday_minutes": 1, "execution_strength": 1, "program_trades": 1},
         },
-        "intraday_minutes": {"005930": [{}]},
+        "intraday_minutes": {"005930": [{"price": 10000, "volume": 10}]},
         "execution_strength": {"005930": 120.0},
         "program_trades": {"005930": {"program_net_buy_qty": 1}},
     }

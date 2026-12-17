@@ -11,6 +11,7 @@ from typing import Any, Optional, Sequence, Tuple
 from common.market_snapshot import ConclusionSnapshot, MarketSnapshot
 from common.types import ErrorCode, ResCommonResponse, TradeSignal
 from services.backtest_execution_simulator import BacktestBar
+from services.backtest_microstructure_quality import has_traded_minute
 from services.data_quality_service import DataQualityService
 
 
@@ -485,15 +486,12 @@ class StockQueryBacktestReplayService:
 
     def _normalize_and_cutoff_rows(self, rows: list[dict], *, date_ymd: str) -> list[dict]:
         cutoff = self._cutoff_hhmmss()
-        if not cutoff:
-            return rows
-        result: list[dict] = []
-        for row in rows:
-            row_time = str(self._first(row, "stck_cntg_hour", "cntg_hour", "time") or "").zfill(6)
-            if not row_time or row_time > cutoff:
-                continue
-            result.append(row)
-        return result
+        if cutoff:
+            rows = [
+                row for row in rows
+                if str(self._first(row, "stck_cntg_hour", "cntg_hour", "time") or "").zfill(6) <= cutoff
+            ]
+        return rows if has_traded_minute(rows) else []
 
     def _cutoff_hhmmss(self) -> str:
         if self._market_clock is None:

@@ -487,8 +487,8 @@ async def test_stock_query_backtest_replay_service_synthesizes_current_price_wit
 async def test_stock_query_backtest_replay_service_replays_execution_strength_from_intraday_rows():
     sqs = AsyncMock()
     sqs.get_day_intraday_minutes_list.return_value = [
-        {"stck_bsop_date": "20260501", "stck_cntg_hour": "090000", "stck_prpr": "70000", "tday_rltv": "121.5"},
-        {"stck_bsop_date": "20260501", "stck_cntg_hour": "091000", "stck_prpr": "71000", "execution_strength": "132.4"},
+        {"stck_bsop_date": "20260501", "stck_cntg_hour": "090000", "stck_prpr": "70000", "cntg_vol": "10", "tday_rltv": "121.5"},
+        {"stck_bsop_date": "20260501", "stck_cntg_hour": "091000", "stck_prpr": "71000", "cntg_vol": "10", "execution_strength": "132.4"},
     ]
     replay = StockQueryBacktestReplayService(sqs)
     replay.set_backtest_date("20260501")
@@ -522,6 +522,29 @@ async def test_stock_query_replay_uses_captured_minutes_and_point_in_time_streng
     assert conclusion.data["output"] == [{"tday_rltv": "101.5"}]
     assert [row["stck_cntg_hour"] for row in rows] == ["090000", "090100"]
     sqs.get_day_intraday_minutes_list.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_stock_query_replay_rejects_zero_volume_capture_at_cutoff(tmp_path):
+    path = tmp_path / "replay_microstructure_20260501.json"
+    _write_microstructure_capture(path)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    rows = payload["intraday_minutes"]["005930"]
+    rows[0]["cntg_vol"] = rows[1]["cntg_vol"] = "0"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    sqs = AsyncMock()
+    clock = BacktestMarketClock()
+    clock.set_backtest_datetime(datetime(2026, 5, 1, 9, 1, 0))
+    replay = StockQueryBacktestReplayService(sqs, market_clock=clock, microstructure_dir=tmp_path)
+    replay.set_backtest_date("20260501")
+
+    assert (await replay.get_current_price("005930")).rt_cd != ErrorCode.SUCCESS.value
+    assert await replay.get_day_intraday_minutes_list("005930") == []
+    sqs.get_day_intraday_minutes_list.assert_not_awaited()
+
+    # The first real trade at 09:02 makes the point-in-time price available.
+    clock.set_backtest_datetime(datetime(2026, 5, 1, 9, 2, 0))
+    assert (await replay.get_current_price("005930")).data["output"]["stck_prpr"] == "70200"
 
 
 @pytest.mark.asyncio
@@ -627,7 +650,7 @@ async def test_stock_query_replay_does_not_fall_back_for_code_missing_from_captu
 async def test_stock_query_replay_falls_back_when_capture_date_is_unavailable(tmp_path):
     sqs = AsyncMock()
     sqs.get_day_intraday_minutes_list.return_value = [
-        {"stck_bsop_date": "20260502", "stck_cntg_hour": "090000", "stck_prpr": "80000"}
+        {"stck_bsop_date": "20260502", "stck_cntg_hour": "090000", "stck_prpr": "80000", "cntg_vol": "10"}
     ]
     replay = StockQueryBacktestReplayService(sqs, microstructure_dir=tmp_path)
     replay.set_backtest_date("20260502")
@@ -749,9 +772,9 @@ async def test_stock_query_replay_rejects_malformed_existing_capture(tmp_path):
 async def test_stock_query_backtest_replay_service_cuts_rows_at_replay_clock_time():
     sqs = AsyncMock()
     sqs.get_day_intraday_minutes_list.return_value = [
-        {"stck_bsop_date": "20260501", "stck_cntg_hour": "090000", "stck_prpr": "70000"},
-        {"stck_bsop_date": "20260501", "stck_cntg_hour": "090300", "stck_prpr": "70300", "tday_rltv": "110.0"},
-        {"stck_bsop_date": "20260501", "stck_cntg_hour": "090400", "stck_prpr": "70400", "tday_rltv": "150.0"},
+        {"stck_bsop_date": "20260501", "stck_cntg_hour": "090000", "stck_prpr": "70000", "cntg_vol": "10"},
+        {"stck_bsop_date": "20260501", "stck_cntg_hour": "090300", "stck_prpr": "70300", "cntg_vol": "10", "tday_rltv": "110.0"},
+        {"stck_bsop_date": "20260501", "stck_cntg_hour": "090400", "stck_prpr": "70400", "cntg_vol": "10", "tday_rltv": "150.0"},
     ]
     clock = BacktestMarketClock()
     clock.set_backtest_datetime(datetime(2026, 5, 1, 9, 3, 0))

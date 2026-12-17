@@ -177,6 +177,31 @@ async def test_scan_filters_insufficient_volume(scan_setup):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("today_volume, average_volume", [
+    ("0", 100000), (None, 100000), ("bad", 100000),
+    ("200000", 0), ("200000", float("nan")),
+])
+async def test_scan_rejects_unavailable_volume(scan_setup, today_volume, average_volume):
+    strategy, sqs, universe, *_ = scan_setup
+    sqs.get_current_price.return_value = _price_resp(volume=today_volume)
+    universe.get_watchlist.return_value = {"005930": _watchlist_item(avg_vol_20d=average_volume)}
+
+    assert await strategy.scan() == []
+    assert not strategy._position_state
+    strategy._save_state.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_scan_allows_disabled_volume_ablation(scan_setup):
+    strategy, sqs, universe, *_ = scan_setup
+    strategy._cfg.volume_multiplier = 0.0
+    sqs.get_current_price.return_value = _price_resp(volume="0")
+    universe.get_watchlist.return_value = {"005930": _watchlist_item(avg_vol_20d=0)}
+
+    assert len(await strategy.scan()) == 1
+
+
+@pytest.mark.asyncio
 async def test_scan_skips_when_in_cooldown(scan_setup):
     """쿨다운 기간 내 종목은 재진입 차단."""
     strategy, *_ = scan_setup

@@ -223,6 +223,7 @@ class MicrostructureCaptureTask(AfterMarketTask):
                 "issues": list(quality_summary["issues"]),
                 "warnings": list(quality_summary["warnings"]),
                 "intraday_coverage_pct": quality_summary["intraday_coverage_pct"],
+                "invalid_minute_codes": quality_summary["invalid_minute_codes"],
                 "program_overlay_coverage_pct": quality_summary["program_overlay_coverage_pct"],
                 "program_db_coverage_pct": quality_summary["program_db_coverage_pct"],
                 "program_intraday_db_coverage_pct": quality_summary[
@@ -266,6 +267,7 @@ class MicrostructureCaptureTask(AfterMarketTask):
                 "quality_issues": quality_summary["issues"],
                 "quality_warnings": quality_summary["warnings"],
                 "intraday_coverage_pct": quality_summary["intraday_coverage_pct"],
+                "invalid_minute_codes": quality_summary["invalid_minute_codes"],
                 "execution_strength_coverage_pct": quality_summary["execution_strength_coverage_pct"],
                 "program_overlay_coverage_pct": quality_summary["program_overlay_coverage_pct"],
                 "program_db_coverage_pct": quality_summary["program_db_coverage_pct"],
@@ -384,6 +386,7 @@ class MicrostructureCaptureTask(AfterMarketTask):
         if not self._notification_service:
             return
         empty_minute_codes = quality_summary.get("empty_minute_codes") or []
+        invalid_minute_codes = quality_summary.get("invalid_minute_codes") or []
         stale_minute_rows_dropped = quality_summary.get("stale_minute_rows_dropped") or 0
         stale_minute_rows_dropped_by_code = (
             quality_summary.get("stale_minute_rows_dropped_by_code") or {}
@@ -406,6 +409,7 @@ class MicrostructureCaptureTask(AfterMarketTask):
             f"program_intraday={format_optional_pct(quality_summary['program_intraday_db_coverage_pct'])}, "
             f"orderbook_db={format_optional_pct(quality_summary['orderbook_db_coverage_pct'])}, "
             f"empty_minutes={len(empty_minute_codes)}{empty_detail}, "
+            f"invalid_minutes={len(invalid_minute_codes)}{_format_code_list(invalid_minute_codes)}, "
             f"stale_dropped={stale_minute_rows_dropped}{stale_detail}",
             metadata={
                 "alert_type": "microstructure_capture_quality_gate",
@@ -423,6 +427,7 @@ class MicrostructureCaptureTask(AfterMarketTask):
                 "orderbook_db_coverage_pct": quality_summary["orderbook_db_coverage_pct"],
                 "orderbook_sparse_codes": quality_summary["orderbook_sparse_codes"],
                 "empty_minute_codes": empty_minute_codes,
+                "invalid_minute_codes": invalid_minute_codes,
                 "stale_minute_rows_dropped": stale_minute_rows_dropped,
                 "stale_minute_rows_dropped_by_code": stale_minute_rows_dropped_by_code,
                 "program_fallback_codes": program_fallback_codes,

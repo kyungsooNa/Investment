@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 from typing import Any, Optional
 
 
@@ -50,7 +51,9 @@ def summarize_capture_quality(
         if _to_int(value) > 0
     }
 
-    intraday_available = sum(1 for code in codes if bool(intraday.get(code)))
+    valid_minute_codes = [code for code in codes if has_traded_minute(intraday.get(code) or [])]
+    invalid_minute_codes = [code for code in codes if intraday.get(code) and code not in valid_minute_codes]
+    intraday_available = len(valid_minute_codes)
     execution_strength_available = sum(
         1 for code in codes if execution_strength.get(code) is not None
     )
@@ -158,6 +161,7 @@ def summarize_capture_quality(
         "daily_signal_only_codes": len(daily_signal_only),
         "intraday_available": intraday_available,
         "intraday_coverage_pct": intraday_coverage_pct,
+        "invalid_minute_codes": invalid_minute_codes,
         "execution_strength_available": execution_strength_available,
         "execution_strength_coverage_pct": execution_strength_coverage_pct,
         "program_overlay_available": program_overlay_available,
@@ -184,6 +188,25 @@ def summarize_capture_quality(
         "warnings": warnings,
         "quality_gate_passed": not issues,
     }
+
+
+def has_traded_minute(rows: list[dict]) -> bool:
+    """가격과 체결량이 모두 양수인 분봉이 있는지 확인한다."""
+    return any(
+        isinstance(row, dict)
+        and _positive_field(row, "stck_prpr", "prpr", "close", "price")
+        and _positive_field(row, "cntg_vol", "acml_vol", "volume")
+        for row in rows
+    )
+
+
+def _positive_field(row: dict, *keys: str) -> bool:
+    value = next((row[key] for key in keys if row.get(key) not in (None, "")), 0)
+    try:
+        number = float(value)
+        return isfinite(number) and number > 0
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 # 일봉·현재가만 쓰는 전략의 캡처 보충 소스. 수급(프로그램·체결강도·호가) 오버레이를

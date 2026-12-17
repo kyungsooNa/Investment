@@ -57,7 +57,7 @@ def test_load_capture_payloads_filters_replay_files_and_date_range(tmp_path):
         _payload(
             date="20260701",
             codes=["000001"],
-            intraday_minutes={"000001": [{}]},
+            intraday_minutes={"000001": [{"price": 10000, "volume": 10}]},
             execution_strength={"000001": 120.0},
             program_trades={"000001": {"program_net_buy_qty": 1}},
         ),
@@ -67,7 +67,7 @@ def test_load_capture_payloads_filters_replay_files_and_date_range(tmp_path):
         _payload(
             date="20260702",
             codes=["000002"],
-            intraday_minutes={"000002": [{}]},
+            intraday_minutes={"000002": [{"price": 10000, "volume": 10}]},
             execution_strength={"000002": 130.0},
             program_trades={"000002": {"program_net_buy_qty": 1}},
         ),
@@ -84,7 +84,7 @@ def test_compute_quality_report_flags_stale_rows_and_low_coverage():
         _payload(
             date="20260701",
             codes=["000001", "000002"],
-            intraday_minutes={"000001": [{}], "000002": [{}]},
+            intraday_minutes={code: [{"price": 10000, "volume": 10}] for code in ("000001", "000002")},
             execution_strength={"000001": 120.0, "000002": 130.0},
             program_trades={
                 "000001": {"program_net_buy_qty": 100},
@@ -94,7 +94,7 @@ def test_compute_quality_report_flags_stale_rows_and_low_coverage():
         _payload(
             date="20260702",
             codes=["000001", "000002", "000003", "000004"],
-            intraday_minutes={"000001": [{}], "000002": [], "000003": [], "000004": [{}]},
+            intraday_minutes={"000001": [{"price": 10000, "volume": 10}], "000002": [], "000003": [], "000004": [{"price": 10000, "volume": 10}]},
             execution_strength={"000001": 120.0, "000002": None, "000003": None, "000004": 99.0},
             program_trades={
                 "000001": {"program_net_buy_qty": 100},
@@ -140,7 +140,7 @@ def test_compute_quality_report_passes_when_payloads_meet_thresholds():
         _payload(
             date="20260701",
             codes=["000001", "000002"],
-            intraday_minutes={"000001": [{}], "000002": [{}]},
+            intraday_minutes={code: [{"price": 10000, "volume": 10}] for code in ("000001", "000002")},
             execution_strength={"000001": 120.0, "000002": 130.0},
             program_trades={
                 "000001": {"program_net_buy_qty": 100},
@@ -158,7 +158,7 @@ def test_format_markdown_report_contains_gate_and_date_rows():
         _payload(
             date="20260701",
             codes=["000001"],
-            intraday_minutes={"000001": [{}]},
+            intraday_minutes={"000001": [{"price": 10000, "volume": 10}]},
             execution_strength={"000001": 120.0},
             program_trades={"000001": {"program_net_buy_qty": 100}},
         ),
@@ -177,7 +177,7 @@ def test_main_writes_json_and_markdown(tmp_path):
         _payload(
             date="20260701",
             codes=["000001"],
-            intraday_minutes={"000001": [{}]},
+            intraday_minutes={"000001": [{"price": 10000, "volume": 10}]},
             execution_strength={"000001": 120.0},
             program_trades={"000001": {"program_net_buy_qty": 100}},
         ),
@@ -226,17 +226,17 @@ def test_build_quality_manifest_separates_valid_and_invalid_dates():
         _payload(
             date="20260701",
             codes=["A"],
-            intraday_minutes={"A": [{}]},
+            intraday_minutes={"A": [{"price": 10000, "volume": 10}]},
             execution_strength={"A": 100.0},
             program_trades={"A": {"q": 1}},
         ),
         _payload(
             date="20260702",
             codes=["B"],
-            intraday_minutes={"B": []},
+            intraday_minutes={"B": [{"price": 10000, "volume": 0}]},
             execution_strength={"B": 100.0},
             program_trades={"B": {"q": 1}},
-            empty_codes=["B"],
+            empty_codes=[],
         ),
     ])
 
@@ -246,6 +246,7 @@ def test_build_quality_manifest_separates_valid_and_invalid_dates():
     assert manifest["invalid_dates"] == ["20260702"]
     assert manifest["dates"]["20260701"]["valid_for_backtest"] is True
     assert manifest["dates"]["20260702"]["valid_for_backtest"] is False
+    assert manifest["dates"]["20260702"]["invalid_minute_codes"] == ["B"]
     assert manifest["dates"]["20260702"]["issues"] == [
         "intraday_coverage_below_threshold"
     ]
@@ -284,7 +285,7 @@ def test_compute_quality_report_aggregates_execution_strength_db_coverage():
                 "codes": ["A", "B"],
                 "execution_strength_source": "es_db",
             },
-            "intraday_minutes": {"A": [{"r": 1}], "B": [{"r": 1}]},
+            "intraday_minutes": {code: [{"price": 10000, "volume": 10}] for code in ("A", "B")},
             "execution_strength": {"A": 1.0, "B": 1.0},
             "execution_strength_intraday": {
                 "A": [{"time": "090001", "strength": 1.0}],
@@ -308,7 +309,7 @@ def test_execution_strength_db_coverage_absent_for_rest_scalar_payloads():
         _payload(
             date="20260701",
             codes=["A"],
-            intraday_minutes={"A": [{"r": 1}]},
+            intraday_minutes={"A": [{"price": 10000, "volume": 10}]},
             execution_strength={"A": 1.0},
             program_trades={"A": {"q": 1}},
         ),
@@ -321,7 +322,7 @@ def test_compute_quality_report_aggregates_orderbook_db_coverage():
     payload = _payload(
         date="20260721",
         codes=["A", "B"],
-        intraday_minutes={"A": [{}], "B": [{}]},
+        intraday_minutes={code: [{"price": 10000, "volume": 10}] for code in ("A", "B")},
         execution_strength={"A": 100.0, "B": 100.0},
         program_trades={"A": {"q": 1}, "B": {"q": 1}},
     )

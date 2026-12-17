@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 from dataclasses import asdict
 from datetime import timedelta
@@ -209,15 +210,26 @@ class LarryWilliamsChannelBreakoutStrategy(LiveStrategy):
 
         # Phase 2-3: 거래량 확인 (누적 거래량 ≥ avg_vol_20d × multiplier)
         today_vol = self._extract_today_volume(cp_resp)
-        if today_vol > 0 and item.avg_vol_20d > 0:
-            if today_vol < item.avg_vol_20d * self._cfg.volume_multiplier:
+        if self._cfg.volume_multiplier > 0:
+            avg_vol = item.avg_vol_20d
+            if today_vol <= 0 or avg_vol is None or not math.isfinite(avg_vol) or avg_vol <= 0:
+                self._logger.info({
+                    "event": "entry_rejected",
+                    "code": code,
+                    "name": item.name,
+                    "reason": "volume_unavailable",
+                    "today_vol": today_vol,
+                    "avg_vol_20d": avg_vol,
+                })
+                return None
+            if today_vol < avg_vol * self._cfg.volume_multiplier:
                 self._logger.info({
                     "event": "entry_rejected",
                     "code": code,
                     "name": item.name,
                     "reason": "insufficient_volume",
                     "today_vol": today_vol,
-                    "required": int(item.avg_vol_20d * self._cfg.volume_multiplier),
+                    "required": int(avg_vol * self._cfg.volume_multiplier),
                 })
                 return None
 
