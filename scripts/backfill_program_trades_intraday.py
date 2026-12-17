@@ -21,6 +21,7 @@ from services.backtest_microstructure_quality import summarize_capture_quality
 
 _GATE_SUMMARY_KEYS = (
     "intraday_coverage_pct",
+    "invalid_minute_codes",
     "program_overlay_coverage_pct",
     "program_db_coverage_pct",
     "program_intraday_db_coverage_pct",

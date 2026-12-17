@@ -30,7 +30,7 @@ def _write_capture(directory, *, codes, program_trades_intraday=None):
             "program_source": "program_db",
             "quality_gate": {"valid_for_backtest": True, "passed": True, "issues": []},
         },
-        "intraday_minutes": {code: [{"time": "090000"}] for code in codes},
+        "intraday_minutes": {code: [{"time": "090000", "price": 10000, "volume": 10}] for code in codes},
         "execution_strength": {code: 110.0 for code in codes},
         "execution_strength_intraday": {},
         "program_trades": {code: {"program_net_buy_qty": 1} for code in codes},
@@ -70,6 +70,7 @@ def test_backfill_fills_program_intraday_and_revalidates_gate(tmp_path):
     assert overlay["005930"][1]["program_net_buy_qty"] == 25
     sidecar = json.loads((tmp_path / "replay_quality_20261027.json").read_text(encoding="utf-8"))
     assert sidecar["valid_for_backtest"] is True
+    assert sidecar["invalid_minute_codes"] == []
     assert result["status"] == "applied"
     assert result["quality_gate_passed"] is True
 

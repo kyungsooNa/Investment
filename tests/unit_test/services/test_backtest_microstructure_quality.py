@@ -7,6 +7,30 @@ from services.backtest_microstructure_quality import (
 )
 
 
+def test_quality_gate_excludes_nontrading_minute_series():
+    payload = {
+        "metadata": {"codes": ["live", "zero", "missing", "bad"]},
+        "intraday_minutes": {
+            "live": [
+                {"stck_prpr": "10000", "cntg_vol": "0"},
+                {"stck_prpr": "10010", "cntg_vol": "10"},
+            ],
+            "zero": [{"stck_prpr": "18720", "cntg_vol": "0"}] * 391,
+            "missing": [{"stck_prpr": "10000"}],
+            "bad": [{"stck_prpr": "0", "cntg_vol": "10"}],
+        },
+        "program_trades": {code: {} for code in ("live", "zero", "missing", "bad")},
+    }
+
+    summary = summarize_capture_quality(payload)
+
+    assert summary["intraday_available"] == 1
+    assert summary["intraday_coverage_pct"] == 25.0
+    assert summary["invalid_minute_codes"] == ["zero", "missing", "bad"]
+    assert "intraday_coverage_below_threshold" in summary["issues"]
+    assert summary["quality_gate_passed"] is False
+
+
 def test_summarize_capture_quality_uses_metadata_codes_and_program_db_fallbacks():
     payload = {
         "metadata": {
@@ -20,10 +44,10 @@ def test_summarize_capture_quality_uses_metadata_codes_and_program_db_fallbacks(
             },
         },
         "intraday_minutes": {
-            "005930": [{}],
-            "000660": [{}],
+            "005930": [{"stck_prpr": "10000", "cntg_vol": "10"}],
+            "000660": [{"stck_prpr": "10000", "cntg_vol": "10"}],
             "035420": [],
-            "068270": [{}],
+            "068270": [{"stck_prpr": "10000", "cntg_vol": "10"}],
         },
         "execution_strength": {
             "005930": 120.0,
@@ -72,7 +96,7 @@ def test_quality_gate_requires_point_in_time_program_series_for_program_db_captu
             "program_source": "program_db",
             "program_fallback_codes": [],
         },
-        "intraday_minutes": {"000001": [{}], "000002": [{}]},
+        "intraday_minutes": {code: [{"price": 10000, "volume": 10}] for code in ("000001", "000002")},
         "execution_strength": {"000001": 120.0, "000002": 121.0},
         "program_trades": {
             "000001": {"program_net_buy_qty": 10},
@@ -105,7 +129,7 @@ def test_summarize_capture_quality_keeps_stale_rows_as_diagnostic_only():
                 "stale_minute_rows_dropped": {"005930": 57},
             },
         },
-        "intraday_minutes": {"005930": [{}], "000660": [{}]},
+        "intraday_minutes": {code: [{"price": 10000, "volume": 10}] for code in ("005930", "000660")},
         "execution_strength": {"005930": 120.0, "000660": 130.0},
         "program_trades": {
             "005930": {"program_net_buy_qty": 1},
@@ -131,7 +155,7 @@ def test_summarize_capture_quality_falls_back_to_resolved_codes_when_metadata_mi
     summary = summarize_capture_quality(
         {
             "metadata": {"program_source": "daily_rest"},
-            "intraday_minutes": {"005930": [{}]},
+            "intraday_minutes": {"005930": [{"price": 10000, "volume": 10}]},
             "execution_strength": {"005930": 120.0},
             "program_trades": {"005930": {"program_net_buy_qty": 1}},
         },
@@ -155,7 +179,7 @@ def _es_payload(intraday_by_code):
             "codes": codes,
             "execution_strength_source": "es_db",
         },
-        "intraday_minutes": {code: [{"row": 1}] for code in codes},
+        "intraday_minutes": {code: [{"price": 10000, "volume": 10}] for code in codes},
         "execution_strength": {code: 100.0 for code in codes},
         "execution_strength_intraday": intraday_by_code,
         "program_trades": {code: {"program_net_buy_qty": 1} for code in codes},
@@ -188,7 +212,7 @@ def test_execution_strength_db_coverage_absent_for_non_es_db_payload():
     # 구 payload(소스 메타 없음) 하위호환 — 커버리지 미계산, issue 없음
     payload = {
         "metadata": {"trade_date": "20260702", "codes": ["A"]},
-        "intraday_minutes": {"A": [{"row": 1}]},
+        "intraday_minutes": {"A": [{"price": 10000, "volume": 10}]},
         "execution_strength": {"A": 100.0},
         "program_trades": {"A": {"program_net_buy_qty": 1}},
     }
@@ -292,7 +316,7 @@ def test_minervini_stage2_supplement_codes_do_not_dilute_microstructure_gate():
             "program_source": "program_db",
             "program_fallback_codes": [],
         },
-        "intraday_minutes": {code: [{}] for code in ["000001", "000002", "900001", "900002", "900003"]},
+        "intraday_minutes": {code: [{"price": 10000, "volume": 10}] for code in ["000001", "000002", "900001", "900002", "900003"]},
         "execution_strength": {"000001": 120.0, "000002": 121.0},
         "program_trades": {
             "000001": {"program_net_buy_qty": 10},
@@ -320,7 +344,7 @@ def test_minervini_stage2_code_shared_with_base_stays_in_gate():
             "codes": ["000001"],
             "candidate_sources": {"base": ["000001"], "minervini_stage2": []},
         },
-        "intraday_minutes": {"000001": [{}]},
+        "intraday_minutes": {"000001": [{"price": 10000, "volume": 10}]},
         "program_trades": {"000001": {"program_net_buy_qty": 1}},
     }
 

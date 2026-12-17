@@ -206,6 +206,7 @@ def build_quality_manifest(report: Dict[str, Any]) -> Dict[str, Any]:
             "issues": list(row.get("issues") or []),
             "warnings": list(row.get("warnings") or []),
             "intraday_coverage_pct": row.get("intraday_coverage_pct"),
+            "invalid_minute_codes": row.get("invalid_minute_codes") or [],
             "program_overlay_coverage_pct": row.get("program_overlay_coverage_pct"),
             "program_db_coverage_pct": row.get("program_db_coverage_pct"),
             "execution_strength_db_coverage_pct": row.get(

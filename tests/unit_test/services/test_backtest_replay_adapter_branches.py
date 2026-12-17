@@ -118,7 +118,7 @@ async def test_conclusion_snapshot_from_cache_invalid_strength_defaults_zero():
 @pytest.mark.asyncio
 async def test_conclusion_snapshot_fallback_to_get_stock_conclusion():
     sqs = AsyncMock()
-    sqs.get_day_intraday_minutes_list.return_value = [{"tday_rltv": "133.0"}]
+    sqs.get_day_intraday_minutes_list.return_value = [{"tday_rltv": "133.0", "stck_prpr": "10000", "cntg_vol": "10"}]
     svc = _replay(sqs=sqs)
     snap, reason = await svc.get_conclusion_snapshot("005930")
     assert reason is None
