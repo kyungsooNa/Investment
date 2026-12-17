@@ -59,16 +59,34 @@ test("실제 템플릿에 최신 업데이트 표시 영역이 있다", () => {
   assert(TEMPLATE.includes('id="overseas-ranking-updated-at"'), "최신 업데이트 표시 영역이 필요함");
 });
 
-test("첫 화면은 거래대금 상위 10개를 조회하고 상세 옵션은 접혀 있다", async () => {
-  const { window, urls } = await makeTimedWindow(true);
+test("첫 화면은 기존 전체 너비에서 상승률 상위 30개와 모든 조회 옵션을 표시한다", async () => {
+  const items = Array.from({ length: 30 }, (_, i) => ({ ...APPLE, rank: i + 1, symbol: `TEST${i + 1}` }));
+  const { window, urls } = await makeTimedWindow(true, items);
   const doc = window.document;
-  assert(urls[0] === "/api/overseas/ranking/trading_value?limit=10", `초기 요청 오류 (${urls[0]})`);
-  assert(doc.querySelector("h2").textContent.trim() === "장중 특징주", "카드 제목이 달라짐");
-  assert(!doc.querySelector("details").open, "전체 랭킹 옵션은 접혀 있어야 함");
-  assert(doc.querySelector('[aria-pressed="true"][data-category="trading_value"]'), "거래대금 선택이 표시되어야 함");
+  assert(urls[0] === "/api/overseas/ranking/rise?limit=30", `초기 요청 오류 (${urls[0]})`);
+  assert(doc.querySelector("h2").textContent.trim() === "미국 상위 종목 랭킹", "기존 제목을 유지해야 함");
+  assert(!doc.querySelector("details"), "랭킹 옵션은 항상 표시되어야 함");
+  assert(Array.from(doc.querySelectorAll("[data-category]"), button => button.dataset.category).join(",") === "rise,fall,volume,trading_value", "기존 네 랭킹 탭을 유지해야 함");
+  assert(Array.from(doc.querySelectorAll("[data-limit]"), button => button.dataset.limit).join(",") === "30,50,100", "기존 조회 건수 옵션을 유지해야 함");
+  assert(doc.querySelector('[aria-pressed="true"][data-category="rise"]'), "상승률 선택이 표시되어야 함");
+  assert(doc.querySelector('[aria-pressed="true"][data-limit="30"]'), "상위 30 선택이 표시되어야 함");
+  assert(doc.querySelectorAll("#overseas-ranking-result tbody tr").length === 30, "30개 종목 행이 표시되어야 함");
 });
 
-test("요약 표는 네 열과 최대 거래대금 대비 막대를 표시한다", async () => {
+test("기존의 전체 너비 카드와 페이지 스크롤을 유지한다", async () => {
+  const { window } = await makeTimedWindow(true);
+  const doc = window.document;
+  const style = doc.createElement("style");
+  style.textContent = readFileSync(resolve(import.meta.dirname, "../../view/web/static/css/overseas_ranking.css"), "utf8");
+  doc.head.appendChild(style);
+  const card = doc.querySelector(".overseas-ranking-card");
+  const result = doc.getElementById("overseas-ranking-result");
+  assert(card.classList.contains("card") && card.nextElementSibling === result, "기존 조회 설정 카드와 결과 카드의 배치를 유지해야 함");
+  assert(["", "none"].includes(window.getComputedStyle(card).maxWidth), "랭킹 화면의 최대 너비를 제한하면 안 됨");
+  assert(["", "none"].includes(window.getComputedStyle(result).maxHeight), "30개 종목 목록의 내부 스크롤 높이를 제한하면 안 됨");
+});
+
+test("기존 일곱 열에 최대 거래대금 대비 막대를 표시한다", async () => {
   const window = await makeWindow();
   window.fetchWithTimeout = async () => okPayload([
     { ...APPLE, trading_value_usd: 1e9 },
@@ -78,38 +96,36 @@ test("요약 표는 네 열과 최대 거래대금 대비 막대를 표시한다
   await window.loadOverseasRanking("trading_value");
   const result = window.document.getElementById("overseas-ranking-result");
   const headers = Array.from(result.querySelectorAll("th"), th => th.textContent.trim());
-  assert(headers.join(",") === "종목,현재가,등락률,거래대금", `요약 표의 열이 달라짐 (${headers})`);
+  assert(headers.join(",") === "순위,심볼·종목명,섹터,현재가,등락률,거래량,거래대금", `기존 표의 열이 달라짐 (${headers})`);
   const bars = Array.from(result.querySelectorAll(".overseas-ranking-bar"), bar => bar.style.width);
   assert(bars.join(",") === "50%,100%", `거래대금의 상대 비율이 달라짐 (${bars})`);
   assert(result.textContent.includes("$1.00B") && result.textContent.includes("$2.00B"), "막대와 함께 수치가 보여야 함");
   assert(result.querySelector(".text-blue")?.textContent.trim() === "-1.23%", "하락률을 파란색으로 표시해야 함");
 });
 
-test("거래량 탭은 상위 10개를 조회하고 마지막 열에 주식 수를 표시한다", async () => {
+test("거래량 탭은 상위 30개를 조회하고 거래량과 거래대금을 함께 표시한다", async () => {
   const window = await makeWindow();
   const urls = [];
   window.fetchWithTimeout = async (url) => { urls.push(url); return okPayload([APPLE]); };
   window.document.querySelector('[data-category="volume"]').click();
   await flush();
   const result = window.document.getElementById("overseas-ranking-result");
-  assert(urls[0] === "/api/overseas/ranking/volume?limit=10", "거래량 탭이 상위 10개를 조회해야 함");
-  assert(result.querySelector("th:last-child").textContent.trim() === "거래량", "마지막 열은 거래량이어야 함");
-  assert(result.querySelector("td:last-child").textContent.includes("12,345,678"), "누적 거래량이 보여야 함");
+  assert(urls[0] === "/api/overseas/ranking/volume?limit=30", "거래량 탭이 상위 30개를 조회해야 함");
+  assert(result.querySelector("th:nth-last-child(2)").textContent.trim() === "거래량", "거래량 열이 있어야 함");
+  assert(result.querySelector("td:nth-last-child(2)").textContent.includes("12,345,678"), "누적 거래량이 보여야 함");
+  assert(result.querySelector("td:last-child").textContent.includes("$2.47B"), "거래대금 열도 유지해야 함");
 });
 
-test("전체 랭킹에서 하락률과 상위 50개를 조합하고 접으면 요약으로 돌아간다", async () => {
+test("하락률과 상위 50개를 조합하고 탭을 바꿔도 조회 건수를 유지한다", async () => {
   const { window, urls } = await makeTimedWindow(true);
-  const details = window.document.querySelector("details");
-  details.open = true;
-  await flush();
-  assert(urls.at(-1) === "/api/overseas/ranking/trading_value?limit=30", "전체 랭킹의 기본 조회 건수는 30개");
-  details.querySelector('[data-category="fall"]').click();
-  details.querySelector('[data-limit="50"]').click();
+  const doc = window.document;
+  doc.querySelector('[data-category="fall"]').click();
+  doc.querySelector('[data-limit="50"]').click();
   await flush();
   assert(urls.at(-1) === "/api/overseas/ranking/fall?limit=50", "하락률을 유지한 채 건수를 바꿔야 함");
-  details.open = false;
+  doc.querySelector('[data-category="trading_value"]').click();
   await flush();
-  assert(urls.at(-1) === "/api/overseas/ranking/trading_value?limit=10", "전체 랭킹을 접으면 요약을 다시 표시해야 함");
+  assert(urls.at(-1) === "/api/overseas/ranking/trading_value?limit=50", "카테고리를 바꿔도 50개 조회를 계속해야 함");
 });
 
 test("모든 랭킹에서 서버 스냅샷 시각을 한국 시간으로 표시한다", async () => {
@@ -157,9 +173,6 @@ test("랭킹 행을 순위·심볼·섹터·등락률·거래량·거래대금�
   window.fetchWithTimeout = async () => okPayload([APPLE]);
 
   await window.loadOverseasRanking("rise");
-  window.setOverseasRankingLimit(30);
-  await flush();
-
   const text = window.document.getElementById("overseas-ranking-result").textContent;
   assert(text.includes("AAPL"), "심볼이 표시되어야 함");
   assert(text.includes("Information Technology"), "섹터가 표시되어야 함");
@@ -277,7 +290,6 @@ test("외부 문자열은 HTML 로 해석되지 않는다", async () => {
   }]);
 
   await window.loadOverseasRanking("rise");
-  window.setOverseasRankingLimit(30);
   await flush();
 
   assert(window.__pwned === undefined, "회귀: 종목명이 HTML 로 해석됨");
@@ -294,7 +306,7 @@ function marketPayload(items, marketOpen, updatedAt = 1_800_000_000) {
 }
 
 /** setInterval 을 가로채 초기 로드까지 마친 창을 돌려준다. */
-async function makeTimedWindow(initialMarketOpen) {
+async function makeTimedWindow(initialMarketOpen, initialItems = [APPLE]) {
   const intervals = [];
   const urls = [];
   const dom = new JSDOM(`<!DOCTYPE html><html><body>${SCAFFOLD}</body></html>`, {
@@ -305,7 +317,7 @@ async function makeTimedWindow(initialMarketOpen) {
   applyCommonStubs(window);
   // jsdom 의 visibilityState 기본값은 'prerender'(= hidden true) 라 보이는 탭으로 맞춘다.
   Object.defineProperty(window.document, "hidden", { value: false, configurable: true });
-  window.fetchWithTimeout = async (url) => { urls.push(url); return marketPayload([APPLE], initialMarketOpen); };
+  window.fetchWithTimeout = async (url) => { urls.push(url); return marketPayload(initialItems, initialMarketOpen); };
   window.setInterval = (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; };
   window.clearInterval = () => {};
 
@@ -325,6 +337,8 @@ test("페이지 초기화 시 5분 자동 갱신 타이머를 등록한다", asy
 test("미국 정규장이면 보고 있던 카테고리를 로딩 표시 없이 다시 받아온다", async () => {
   const { window, intervals, urls } = await makeTimedWindow(true);
   await window.loadOverseasRanking("volume");
+  window.document.querySelector('[data-limit="50"]').click();
+  await flush();
   const before = urls.length;
   let loadingShown = false;
   window.showLoading = () => { loadingShown = true; };
@@ -332,7 +346,7 @@ test("미국 정규장이면 보고 있던 카테고리를 로딩 표시 없이 
   await intervals.find((item) => item.ms === 300000).fn();
 
   assert(urls.length === before + 1, `장중 tick 이 재조회하지 않음 (${urls.length - before}회)`);
-  assert(urls[urls.length - 1].includes("/api/overseas/ranking/volume"), "회귀: 자동 갱신이 카테고리를 바꿈");
+  assert(urls.at(-1) === "/api/overseas/ranking/volume?limit=50&regular_session_only=true", "회귀: 자동 갱신이 카테고리 또는 조회 건수를 바꿈");
   assert(!loadingShown, "회귀: 자동 갱신마다 로딩 표시로 화면이 깜빡임");
   assert(window.document.getElementById("overseas-ranking-result").textContent.includes("AAPL"), "갱신 결과가 표시되어야 함");
 });
@@ -348,7 +362,7 @@ test("장외에는 마지막 결과를 유지하고 개장 후 같은 화면에�
   };
 
   await tick();
-  assert(urls.at(-1) === "/api/overseas/ranking/trading_value?limit=10&regular_session_only=true", "자동 갱신은 서버의 정규장 조건을 사용해야 함");
+  assert(urls.at(-1) === "/api/overseas/ranking/rise?limit=30&regular_session_only=true", "자동 갱신은 서버의 정규장 조건을 사용해야 함");
   assert(result.textContent.includes("AAPL"), "장외에는 마지막 결과를 유지해야 함");
 
   marketOpen = true;
