@@ -224,6 +224,7 @@ class OneilUniverseService:
                 for item in raw
                 if not self._is_excluded_etf(item.code, item.name, logger=logger)
             }
+            await self._fill_missing_premium_metadata(logger)
             self._pool_a_loaded = True
 
         # 2) 당일 급등주 빌드 (실시간 랭킹)
@@ -272,6 +273,28 @@ class OneilUniverseService:
             "market_counts": _market_counts(final_items),
         })
         self.pm.log_timer("OneilUniverseService._build_watchlist", t_start, threshold=5.0)
+
+    async def _fill_missing_premium_metadata(self, logger: logging.Logger) -> None:
+        """저장된 Pool A에서 미계산된 RS/Stage만 확정 데이터로 보강한다."""
+        trade_date = self._tm.get_current_kst_time().strftime("%Y%m%d")
+        updated = {}
+        unrated = [item for item in self._pool_a_items.values() if item.rs_rating == 0]
+        if unrated:
+            ratings = await self._fetch_rs_rating_map(trade_date, before=True) or {}
+            rated = [item for item in unrated if ratings.get(item.code, 0) > 0]
+            self._compute_rs_scores(rated, logger=logger, rating_map=ratings)
+            updated.update({item.code: item for item in rated})
+
+        unstaged = [item for item in self._pool_a_items.values() if item.minervini_stage == 0]
+        if self._minervini_svc and unstaged:
+            stages = await self._minervini_svc.get_stages_before_date(trade_date)
+            for item in unstaged:
+                if item.code in stages:
+                    item.minervini_stage = stages[item.code]
+                    updated[item.code] = item
+
+        if updated:
+            self._compute_total_scores(list(updated.values()), logger=logger)
 
     async def _build_daily_surge_pool(self, logger: Optional[logging.Logger] = None) -> Dict[str, OSBWatchlistItem]:
         """당일 급등주: 실시간 랭킹 기반 종목 발굴."""
@@ -327,8 +350,12 @@ class OneilUniverseService:
 
         # 스코어링
         today_str = self._tm.get_current_kst_time().strftime("%Y%m%d")
-        surge_rating_map = await self._fetch_rs_rating_map(today_str)
+        surge_rating_map = await self._fetch_rs_rating_map(today_str, before=True)
         self._compute_rs_scores(items, logger=logger, rating_map=surge_rating_map)
+        if self._minervini_svc and items:
+            stages = await self._minervini_svc.get_stages_before_date(today_str)
+            for item in items:
+                item.minervini_stage = stages.get(item.code, item.minervini_stage)
         # 2. 실적(스크래핑) 및 과거 3일 수급(API)은 장중 병목 방지 및
         # 당일 첫 급등주(Day-1) 포착을 위해 장 중에는 생략!
         # await self._compute_profit_growth_scores(items, logger=logger)
@@ -579,6 +606,7 @@ class OneilUniverseService:
             ohlcv[-1] = today_candle
         else:
             ohlcv.append(today_candle)
+        completed_ohlcv = ohlcv[:-1]
 
         # 5. 이제 실시간 데이터가 포함된 ohlcv를 사용하여 정량 분석 진행
         closes = [r.get("close", 0) for r in ohlcv if r.get("close")]
@@ -586,8 +614,9 @@ class OneilUniverseService:
             return None
 
         period = self._cfg.high_breakout_period
-        highs = [r.get("high", 0) for r in ohlcv[-period:] if r.get("high") is not None]
-        volumes = [r.get("volume", 0) for r in ohlcv[-period:] if r.get("volume") is not None]
+        # 돌파 기준과 평균 거래량은 당일 가상 봉을 제외한 확정 일봉으로 고정한다.
+        highs = [r.get("high", 0) for r in completed_ohlcv[-period:] if r.get("high") is not None]
+        volumes = [r.get("volume", 0) for r in completed_ohlcv[-period:] if r.get("volume") is not None]
 
         if not highs or not volumes:
             return None
@@ -645,14 +674,14 @@ class OneilUniverseService:
                 return None
 
         # BB 폭 계산 (Pool B는 squeeze 조건 미적용 — 급등 중 종목은 변동성 확장 단계라 squeeze 자체가 본질에 부적합)
-        widths = self._indicator.calc_bb_widths_sync(ohlcv[:-1], period=self._cfg.bb_period, multiplier=self._cfg.multiplier)
+        widths = self._indicator.calc_bb_widths_sync(completed_ohlcv, period=self._cfg.bb_period, multiplier=self._cfg.multiplier)
         if len(widths) < period:
             return None
         bb_min = min(widths[-period:])
         prev_width = widths[-1]
 
         # RS 계산
-        rs_return = self._indicator.calc_rs_sync(ohlcv[:-1], period_days=self._cfg.rs_period_days)
+        rs_return = self._indicator.calc_rs_sync(completed_ohlcv, period_days=self._cfg.rs_period_days)
         market = "KOSDAQ" if self.stock_code_repository.is_kosdaq(code) else "KOSPI"
 
         if logger: logger.debug({"event": "selected_surge", "code": code, "name": name})
@@ -1168,14 +1197,14 @@ class OneilUniverseService:
                     })
             logger.debug({"event": "compute_rs_scores_finished", "mode": "percentile_fallback"})
 
-    async def _fetch_rs_rating_map(self, trade_date: str) -> Optional[Dict[str, int]]:
+    async def _fetch_rs_rating_map(self, trade_date: str, *, before: bool = False) -> Optional[Dict[str, int]]:
         """RS Rating 서비스에서 해당 날짜의 {code: rs_rating} 맵을 조회합니다.
         서비스가 없거나 데이터가 없으면 None 반환 → 폴백(이진 점수) 사용.
         """
         if not self._rs_rating_service:
             return None
         try:
-            resp = await self._rs_rating_service.get_ratings_by_date(trade_date)
+            resp = await self._rs_rating_service.get_ratings_by_date(trade_date, before=before)
             if resp.rt_cd == "0" and resp.data:
                 return resp.data
         except Exception as e:

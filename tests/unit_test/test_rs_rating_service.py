@@ -210,3 +210,15 @@ async def test_get_ratings_by_date_empty():
     service = _make_service(rs_repo=rs_repo)
     resp = await service.get_ratings_by_date("20260101")
     assert resp.rt_cd == ErrorCode.EMPTY_VALUES.value
+
+
+async def test_get_ratings_by_date_before_uses_prior_snapshot():
+    rs_repo = AsyncMock()
+    rs_repo.get_by_date.return_value = {"005930": 85}
+    service = _make_service(rs_repo=rs_repo)
+
+    response = await service.get_ratings_by_date("20261207", before=True)
+
+    assert response.rt_cd == ErrorCode.SUCCESS.value
+    assert response.data == {"005930": 85}
+    rs_repo.get_by_date.assert_awaited_once_with("20261207", before=True)

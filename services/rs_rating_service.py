@@ -182,14 +182,18 @@ class RSRatingService:
     async def get_ratings_by_date(
         self,
         trade_date: str,
+        *,
+        before: bool = False,
     ) -> ResCommonResponse:
         """특정 날짜의 전체 종목 RS Rating 딕셔너리 반환.
+
+        before=True면 해당 날짜보다 앞선 최신 거래일의 확정 Rating을 사용한다.
 
         Returns:
             ResCommonResponse[Dict[str, int]]: data={code: rs_rating}
         """
         try:
-            rating_map = await self._rs_repo.get_by_date(trade_date)
+            rating_map = await self._rs_repo.get_by_date(trade_date, before=before)
             if not rating_map:
                 return ResCommonResponse(
                     rt_cd=ErrorCode.EMPTY_VALUES.value,

@@ -99,16 +99,21 @@ class RSRatingRepository:
                 self._logger.error(f"RSRatingRepository.upsert_batch 실패: {e}")
                 return 0
 
-    async def get_by_date(self, trade_date: str) -> Dict[str, int]:
-        """{code: rs_rating} 딕셔너리 반환. 해당 날짜 데이터가 없으면 빈 딕셔너리."""
+    async def get_by_date(self, trade_date: str, *, before: bool = False) -> Dict[str, int]:
+        """해당 날짜의 RS Rating 반환. before=True면 그 이전 최신 거래일 기준."""
         await self._ensure_locks()
         async with self._read_conn_lock:
             try:
                 conn = await self._get_read_conn()
-                async with conn.execute(
-                    "SELECT code, rs_rating FROM rs_ratings WHERE trade_date = ?",
-                    (trade_date,),
-                ) as cursor:
+                query = "SELECT code, rs_rating FROM rs_ratings WHERE trade_date = ?"
+                if before:
+                    query = """
+                        SELECT code, rs_rating FROM rs_ratings
+                        WHERE trade_date = (
+                            SELECT MAX(trade_date) FROM rs_ratings WHERE trade_date < ?
+                        )
+                    """
+                async with conn.execute(query, (trade_date,)) as cursor:
                     rows = await cursor.fetchall()
                 return {row[0]: row[1] for row in rows}
             except Exception as e:
