@@ -1616,11 +1616,15 @@ class StrategyScheduler:
     async def _get_force_liquidation_holdings(self, cfg: StrategySchedulerConfig) -> List[dict]:
         """강제청산 대상 보유 목록.
 
-        기본은 원장 HOLD 기준이지만, 원장 기록이 누락된 실전 주문을 방어하기 위해
+        dry-run은 가상 원장 HOLD를 그대로 사용한다.
+        실전 주문은 원장 기록이 누락된 경우를 방어하기 위해
         당일 성공 BUY 이력과 브로커 실제 잔고가 모두 확인되는 종목을 보강한다.
         """
         strategy_name = cfg.strategy.name
         holdings = self._get_strategy_holdings(cfg)
+        if self._dry_run:
+            return holdings
+
         merged: Dict[str, dict] = {
             str(hold.get("code", "")).strip(): dict(hold)
             for hold in holdings

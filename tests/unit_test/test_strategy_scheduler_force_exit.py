@@ -10,8 +10,9 @@ class _StrategyStub:
     name = "larry_williams_vbo"
 
 
-def _make_scheduler(*, broker_positions: dict[str, int]) -> StrategyScheduler:
+def _make_scheduler(*, broker_positions: dict[str, int], dry_run: bool = False) -> StrategyScheduler:
     scheduler = StrategyScheduler.__new__(StrategyScheduler)
+    scheduler._dry_run = dry_run
     scheduler._logger = Mock()
     scheduler._signal_history = []
     scheduler.stock_code_repository = Mock()
@@ -28,6 +29,18 @@ def _make_scheduler(*, broker_positions: dict[str, int]) -> StrategyScheduler:
     ])
     scheduler._get_broker_position_map_for_force_exit = AsyncMock(return_value=broker_positions)
     return scheduler
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("broker_positions", [{}, {"011200": 1}])
+async def test_force_liquidation_dry_run_uses_virtual_holdings(broker_positions):
+    scheduler = _make_scheduler(broker_positions=broker_positions, dry_run=True)
+    cfg = StrategySchedulerConfig(strategy=_StrategyStub(), force_exit_on_close=True)
+
+    holdings = await scheduler._get_force_liquidation_holdings(cfg)
+
+    assert holdings == scheduler._get_strategy_holdings.return_value
+    scheduler._get_broker_position_map_for_force_exit.assert_not_awaited()
 
 
 @pytest.mark.asyncio
