@@ -95,6 +95,7 @@ def test_pages_render_success_no_login(web_client, mock_web_ctx):
             assert 'id="stock-chart-card"' in response.text
             assert 'id="market-indices" data-market-scope="overseas"' in response.text
             assert "/static/js/market_indices.js" in response.text
+            assert "/static/css/overseas_stock.css" in response.text
             assert "/static/js/overseas_stock.js" in response.text
             # 한국장 전용 입력/조회 경로가 섞이면 안 된다.
             assert 'id="stock-code-input"' not in response.text
@@ -127,12 +128,13 @@ def test_pages_render_success_no_login(web_client, mock_web_ctx):
                 assert f'data-category="{category}"' in response.text
             # 외국인/기관/개인 수급은 KRX 전용이라 미국장 화면에 두지 않는다.
             assert 'data-category="foreign_buy"' not in response.text
-            assert "/static/css/overseas_ranking.css" in response.text
+            assert "/static/css/ranking.css" in response.text
             assert "/static/js/overseas_ranking.js" in response.text
         elif path == "/ranking":
             assert "상위 종목 랭킹" in response.text
             assert 'data-cat="ytd"' in response.text
             assert "YTD 상승률" in response.text
+            assert "/static/css/ranking.css" in response.text
         elif path == "/marketcap":
             assert "시가총액 상위 종목" in response.text
         elif path == "/virtual":

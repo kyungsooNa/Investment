@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 
 {% block content %}
+    <link rel="stylesheet" href="/static/css/ranking.css?v=1">
     <div id="section-ranking" class="section">
-        <div class="card">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+        <div class="card domestic-ranking-card">
+            <div class="domestic-ranking-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
                 <h2 style="margin: 0;">상위 종목 랭킹</h2>
                 <div class="form-row" style="margin: 0; gap: 4px;">
                     <button class="btn market-filter active" data-market="ALL" onclick="setMarketFilter('ALL', this)">통합</button>
@@ -59,7 +60,7 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/js/ranking.js?v=9"></script>
+<script src="/static/js/ranking.js?v=10"></script>
 <script>
     loadRanking('rise');
 </script>

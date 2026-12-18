@@ -3,9 +3,13 @@
     "version": 2,
     "sha256": "10cf455d299e0426f41e9e1292c636cee1fe5de28adf9dc037fed2bebe4d4889"
   },
-  "css/overseas_ranking.css": {
-    "version": 2,
-    "sha256": "275698d04e9d24c897f3831506f3aabcae0573273e15a4e99a9f9fb1872efdc0"
+  "css/overseas_stock.css": {
+    "version": 1,
+    "sha256": "c2096631a86349ff06a8a9c1406b4b425a60d89419d733e404b63aed6a10e907"
+  },
+  "css/ranking.css": {
+    "version": 1,
+    "sha256": "e4082c8dbf5fdc328d4864872628122afdcdebbd40dfba2dd0331c8f01171bd5"
   },
   "css/style.css": {
     "version": 34,
@@ -88,8 +92,8 @@
     "sha256": "22f41a2c2e4d074bb5bf22af4986c5004181f2e4816691d40b17b94449702ff7"
   },
   "js/overseas_stock.js": {
-    "version": 5,
-    "sha256": "b9610aea988c14e5f57952cf06c5ff56ef03dae4fc8b5d81c465ba3403700f72"
+    "version": 6,
+    "sha256": "07ef397da970539f557e8857351b8ea071ac7ab025a3650a5808067e37e8147b"
   },
   "js/pagination.js": {
     "version": 1,
@@ -104,8 +108,8 @@
     "sha256": "f843605edcf4062f4a9442c895cb536ac07ec565ec4ff3829dffa68d23d30e12"
   },
   "js/ranking.js": {
-    "version": 9,
-    "sha256": "7511e54cdbc3748a59bcea795214891c8a9fbae705969ed99cd033cf3fc8a7bb"
+    "version": 10,
+    "sha256": "5cfd28aae05ddc1b1169ff7ed4f6d35435ba8299d9175bd0b252f1dac9164306"
   },
   "js/scheduler.js": {
     "version": 16,

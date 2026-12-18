@@ -77,7 +77,7 @@ test("기존의 전체 너비 카드와 페이지 스크롤을 유지한다", as
   const { window } = await makeTimedWindow(true);
   const doc = window.document;
   const style = doc.createElement("style");
-  style.textContent = readFileSync(resolve(import.meta.dirname, "../../view/web/static/css/overseas_ranking.css"), "utf8");
+  style.textContent = readFileSync(resolve(import.meta.dirname, "../../view/web/static/css/ranking.css"), "utf8");
   doc.head.appendChild(style);
   const card = doc.querySelector(".overseas-ranking-card");
   const result = doc.getElementById("overseas-ranking-result");

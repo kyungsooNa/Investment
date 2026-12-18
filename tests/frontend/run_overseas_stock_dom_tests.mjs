@@ -125,6 +125,30 @@ test("조회 성공 시 같은 심볼/거래소로 일봉 차트를 그린다", 
   assert(window.__chartCalls[0][1] === "NYSE", "회귀: 선택한 거래소가 차트에 전달되지 않음");
 });
 
+test("미국 현재가와 전일대비를 강조하고 시세·조회 정보·지원 기능을 구분한다", async () => {
+  const window = makeWindow();
+  const badgeCalls = [];
+  window.ValuationBadge = { attach: (...args) => badgeCalls.push(args) };
+  window.fetchWithTimeout = async (url) => ({
+    ok: true,
+    json: async () => url.includes("/api/market-mode")
+      ? { enabled_market_modes: ["overseas_us"] }
+      : quoteResponse({ symbol: "MRNA", price: 228.79, change_rate: -5.48, raw: { base: "242.05", diff: "13.26", tvol: "3094310", tamt: "722803755", pvol: "37899127" } }),
+  });
+  await window.searchOverseasStock("MRNA", "NASD");
+  const card = window.document.querySelector("#overseas-stock-result .overseas-stock-quote");
+  assert(card, "미국 현재가 전용 스타일 카드가 있어야 함");
+  const summary = card.querySelector(".overseas-stock-quote-summary");
+  assert(summary.querySelector(".stock-title h3").textContent === "MRNA", "종목명이 현재가 요약에 표시되어야 함");
+  assert(summary.querySelector(".price.text-blue").textContent === "$228.79", "하락 현재가가 강조되어야 함");
+  assert(summary.querySelector(".overseas-stock-change.text-blue").textContent.includes("-13.26 (-5.48%)"), "전일대비 방향을 표시해야 함");
+  const details = card.querySelector(".overseas-stock-detail-grid");
+  assert(Array.from(details.querySelectorAll("h4"), h => h.textContent).join(",") === "시세,조회 정보,지원 기능", "세 그룹의 정보를 유지해야 함");
+  assert(details.textContent.includes("722,803,755") && details.textContent.includes("37,899,127"), "시세 지표를 유지해야 함");
+  assert(details.querySelector(".overseas-stock-support").textContent.includes("국내장 AI 종합 분석"), "지원·미지원 기능을 유지해야 함");
+  assert(badgeCalls.length === 1 && badgeCalls[0][0] === summary.querySelector(".stock-title") && badgeCalls[0][1] === "MRNA" && badgeCalls[0][2] === "overseas", "밸류에이션 배지 연결이 보존되어야 함");
+});
+
 test("종목명을 직접 검색하면 심볼과 거래소를 해석해 현재가를 조회한다", async () => {
   const window = makeWindow();
   window.ALL_OVERSEAS_STOCKS = [
