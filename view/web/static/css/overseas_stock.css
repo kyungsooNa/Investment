@@ -1,0 +1,171 @@
+/* 미국 종목 현재가 조회 */
+.overseas-stock-search-card h2 {
+    color: #101d32;
+}
+
+.overseas-stock-search-card .form-row {
+    flex-wrap: wrap;
+}
+
+.overseas-stock-search-card label {
+    min-width: 84px;
+}
+
+.overseas-stock-search-control {
+    position: relative;
+    display: flex;
+    gap: 8px;
+    flex: 1 1 240px;
+    max-width: 380px;
+    min-width: 0;
+}
+
+.overseas-stock-search-control input {
+    flex: 1;
+    min-width: 0;
+}
+
+.overseas-stock-search-control button {
+    flex: none;
+}
+
+.overseas-stock-search-control .autocomplete-list {
+    top: calc(100% + 4px);
+}
+
+#section-overseas-stock .overseas-stock-quote-summary {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+    border-bottom: 1px solid #e0e5ec;
+    padding-bottom: 16px;
+}
+
+#section-overseas-stock .overseas-stock-quote .stock-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+#section-overseas-stock .overseas-stock-quote .stock-title h3 {
+    margin: 0;
+    color: #101d32;
+    font-size: 1.45rem;
+    font-weight: 700;
+}
+
+#section-overseas-stock .overseas-stock-quote .stock-market-badge {
+    padding: 4px 8px;
+    background: #edf1f5;
+    color: var(--text-secondary);
+    border-radius: 5px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+#section-overseas-stock .overseas-stock-price-block {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+#section-overseas-stock .overseas-stock-quote .price {
+    margin: 3px 0;
+    font-size: clamp(1.85rem, 4vw, 2.3rem);
+    line-height: 1.2;
+    font-weight: 700;
+}
+
+#section-overseas-stock .overseas-stock-change {
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+#section-overseas-stock .overseas-stock-quote .text-red { color: #c91f27; }
+#section-overseas-stock .overseas-stock-quote .text-blue { color: #2355d9; }
+
+#section-overseas-stock .overseas-stock-detail-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    gap: 12px;
+    margin-top: 16px;
+}
+
+#section-overseas-stock .overseas-stock-quote .detail-group {
+    min-width: 0;
+    background: #f8f9fb;
+    border: 1px solid #e0e5ec;
+    border-radius: 6px;
+    padding: 14px;
+}
+
+#section-overseas-stock .overseas-stock-quote .detail-group h4 {
+    margin: 0 0 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #e0e5ec;
+    color: #101d32;
+    font-size: 0.9rem;
+}
+
+#section-overseas-stock .overseas-stock-quote .detail-group p {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 0;
+    padding: 7px 0;
+    line-height: 1.5;
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+}
+
+#section-overseas-stock .overseas-stock-quote .detail-group p + p {
+    border-top: 1px solid #e0e5ec;
+}
+
+#section-overseas-stock .overseas-stock-quote .detail-group p strong {
+    color: var(--text-secondary);
+    font-weight: 500;
+    flex-shrink: 0;
+}
+
+#section-overseas-stock .overseas-stock-quote .detail-group p span {
+    min-width: 0;
+    text-align: right;
+    overflow-wrap: anywhere;
+    font-weight: 600;
+}
+
+#section-overseas-stock .overseas-stock-support {
+    grid-column: 1 / -1;
+}
+
+#section-overseas-stock .overseas-stock-quote .overseas-stock-support p {
+    justify-content: flex-start;
+}
+
+#section-overseas-stock .overseas-stock-quote .overseas-stock-support p strong {
+    min-width: 84px;
+}
+
+#section-overseas-stock .overseas-stock-quote .overseas-stock-support p span {
+    text-align: left;
+    font-weight: 400;
+    color: var(--text-primary);
+}
+
+@media (max-width: 640px) {
+    #section-overseas-stock .overseas-stock-quote-summary {
+        flex-direction: column;
+    }
+
+    #section-overseas-stock .overseas-stock-price-block {
+        text-align: left;
+    }
+
+    #section-overseas-stock .overseas-stock-detail-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

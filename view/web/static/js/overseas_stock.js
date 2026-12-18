@@ -104,15 +104,20 @@ function _renderOverseasStockCard(resultDiv, data, symbol, exchange) {
         : {};
 
     resultDiv.innerHTML = `
-        <div class="card stock-info-box">
-            <div class="stock-title">
-                <h3>${escapeHtml(data.symbol || symbol)}</h3>
-                <span class="stock-market-badge overseas">${escapeHtml(data.exchange || exchange)}</span>
-                <span class="small">${escapeHtml(data.currency || 'USD')}</span>
+        <div class="card stock-info-box overseas-stock-quote">
+            <div class="overseas-stock-quote-summary">
+                <div class="stock-title">
+                    <h3>${escapeHtml(data.symbol || symbol)}</h3>
+                    <span class="stock-market-badge overseas">${escapeHtml(data.exchange || exchange)}</span>
+                    <span class="small">${escapeHtml(data.currency || 'USD')}</span>
+                </div>
+                <div class="overseas-stock-price-block">
+                    <p class="small">현재가</p>
+                    <p class="price ${rateClass}">${_overseasStockUsd(data.price)}</p>
+                    <p class="overseas-stock-change ${rateClass}">전일대비 ${_overseasStockDiff(raw.diff, rate)} (${_overseasStockRate(rate)})</p>
+                </div>
             </div>
-            <p class="price ${rateClass}">${_overseasStockUsd(data.price)}</p>
-            <p class="${rateClass}">전일대비 ${_overseasStockDiff(raw.diff, rate)} (${_overseasStockRate(rate)})</p>
-            <div class="stock-details">
+            <div class="stock-details overseas-stock-detail-grid">
                 <div class="detail-group">
                     <h4>시세</h4>
                     <p><strong>전일종가</strong> <span>${_overseasStockUsd(raw.base)}</span></p>
@@ -125,7 +130,7 @@ function _renderOverseasStockCard(resultDiv, data, symbol, exchange) {
                     <p><strong>거래소</strong> <span>${escapeHtml(data.exchange || exchange)}</span></p>
                     <p><strong>기준일</strong> <span>${escapeHtml(data.timestamp || '-')}</span></p>
                 </div>
-                <div class="detail-group">
+                <div class="detail-group overseas-stock-support">
                     <h4>지원 기능</h4>
                     <p><strong>사용 가능</strong> <span>${_overseasStockFeatureList(coverage.supported)}</span></p>
                     <p><strong>미지원 기능</strong> <span>${_overseasStockFeatureList(coverage.unsupported)}</span></p>

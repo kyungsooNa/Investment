@@ -53,12 +53,12 @@ function _showRankingSkeleton() {
             <td><span class="skeleton-bar"></span></td>
             <td><span class="skeleton-bar"></span></td>
         </tr>`).join('');
-    div.innerHTML = `<div class="card"><table class="data-table">
+    div.innerHTML = `<div class="card"><div class="table-container"><table class="data-table domestic-ranking-table">
         <thead><tr>
             <th>순위</th><th>종목명</th><th>현재가</th><th>등락률</th><th>거래량</th>
         </tr></thead>
         <tbody>${rows}</tbody>
-    </table></div>`;
+    </table></div></div>`;
 }
 
 async function loadRanking(category) {
@@ -736,6 +736,17 @@ function renderRankingTable() {
         ? window.Paginator.paginate('ranking', data, 'ranking-pagination', renderRankingTable)
         : data;
 
+    const tradingValue = item => parseInt((isNewHigh ? item.trading_value || item.acml_tr_pbmn : item.acml_tr_pbmn) || 0) || 0;
+    const maxTradingValue = isTradingValue || isNewHigh
+        ? Math.max(0, ...pageData.map(tradingValue))
+        : 0;
+    const tradingValueCell = (value, label) => {
+        const bar = maxTradingValue > 0 && value > 0
+            ? `<span class="ranking-value-bar" style="width: ${value / maxTradingValue * 100}%" aria-hidden="true"></span>`
+            : '';
+        return `<td><span class="ranking-value-amount">${bar}<span>${label}</span></span></td>`;
+    };
+
     const formatMarketCap = (val) => {
         if (!val) return '-';
         let v = parseFloat(val);
@@ -808,11 +819,11 @@ function renderRankingTable() {
         } else if (isNewHigh) {
             const isHist = item.is_historical_new_high || item.is_historical_newhigh;
             const histBadge = isHist ? '<span style="color:var(--text-red); font-weight:bold;">O</span>' : '<span style="color:#aaa;">X</span>';
-            const tv = parseInt(item.trading_value || item.acml_tr_pbmn || 0);
+            const tv = tradingValue(item);
             const tvFmt = tv > 0 ? formatTradingValue(tv) : '-';
             const stage = parseInt(item.minervini_stage || 0);
             const stageBadge = stage > 0 ? `<span style="color:${stage === 2 ? 'var(--text-red)' : '#aaa'};">S${stage}</span>` : '<span style="color:#aaa;">-</span>';
-            extraCols = `<td>${formatMarketCap(item.market_cap || 0)}</td><td>${tvFmt}</td><td>${item.rs_rating || item.rs || '-'}</td><td>${histBadge}</td><td>${stageBadge}</td>`;
+            extraCols = `<td>${formatMarketCap(item.market_cap || 0)}</td>${tradingValueCell(tv, tvFmt)}<td>${item.rs_rating || item.rs || '-'}</td><td>${histBadge}</td><td>${stageBadge}</td>`;
         } else
         if (isCombined) {
             const pbmnVal = formatTradingValue(String(item._combined_pbmn));
@@ -832,7 +843,7 @@ function renderRankingTable() {
             const acmlTrFmt = formatTradingValue(item.acml_tr_pbmn);
             extraCols = `<td>${pbmnVal}</td><td>${qtyVal}</td><td>${ratio}% (${acmlTrFmt})</td>`;
         } else if (isTradingValue) {
-            extraCols = `<td>${formatTradingValue(item.acml_tr_pbmn)}</td>`;
+            extraCols = tradingValueCell(tradingValue(item), formatTradingValue(item.acml_tr_pbmn));
         } else {
             extraCols = `<td>${parseInt(item.acml_vol || 0).toLocaleString()}</td>`;
         }
@@ -848,9 +859,9 @@ function renderRankingTable() {
     const periodLabel = isPeriodInvestor ? _renderPeriodRankingLabel(data) : '';
     const ytdLabel = isYtd ? _renderYtdRankingLabel(data) : '';
 
-    div.innerHTML = `${periodLabel}${ytdLabel}${_renderRankingAIAnalysisPanel(data.length)}<div class="card"><table class="data-table">
+    div.innerHTML = `${periodLabel}${ytdLabel}${_renderRankingAIAnalysisPanel(data.length)}<div class="card"><div class="table-container" role="region" aria-label="국내장 랭킹 결과" tabindex="0"><table class="data-table domestic-ranking-table">
         <thead><tr>${headerRow}</tr></thead>
-        <tbody>${rows}</tbody></table></div>`;
+        <tbody>${rows}</tbody></table></div></div>`;
 }
 
 function _renderPeriodRankingLabel(data) {

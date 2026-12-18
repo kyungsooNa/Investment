@@ -8,20 +8,23 @@
 {% endblock %}
 
 {% block content %}
+    <link rel="stylesheet" href="/static/css/overseas_stock.css?v=1">
     <div id="section-overseas-stock" class="section">
-        <div class="card">
+        <div class="card overseas-stock-search-card">
             <div class="page-title-row">
                 <h2>미국 종목 현재가 조회</h2>
                 <span id="overseas-stock-market-label" class="market-context-badge overseas">미국장</span>
             </div>
-            <div id="overseas-stock-row" class="form-row" style="position: relative;">
-                <label>심볼/종목명</label>
-                <input type="text" id="overseas-stock-symbol" placeholder="예: AAPL / Apple" maxlength="12" autocomplete="off">
-                <button class="btn" onclick="searchOverseasStock()">조회</button>
-                <ul id="overseas-stock-autocomplete-list" class="autocomplete-list"></ul>
+            <div id="overseas-stock-row" class="form-row">
+                <label for="overseas-stock-symbol">심볼/종목명</label>
+                <div class="overseas-stock-search-control">
+                    <input type="text" id="overseas-stock-symbol" placeholder="예: AAPL / Apple" maxlength="12" autocomplete="off">
+                    <button class="btn" onclick="searchOverseasStock()">조회</button>
+                    <ul id="overseas-stock-autocomplete-list" class="autocomplete-list"></ul>
+                </div>
             </div>
             <div class="form-row">
-                <label>거래소</label>
+                <label for="overseas-stock-exchange">거래소</label>
                 <select id="overseas-stock-exchange">
                     <option value="NASD">NASDAQ</option>
                     <option value="NYSE">NYSE</option>
@@ -48,5 +51,5 @@
 <script src="/static/js/autocomplete.js?v=4"></script>
 <script src="/static/js/overseas_autocomplete.js?v=3"></script>
 <script src="/static/js/market_indices.js?v=23"></script>
-<script src="/static/js/overseas_stock.js?v=5"></script>
+<script src="/static/js/overseas_stock.js?v=6"></script>
 {% endblock %}
