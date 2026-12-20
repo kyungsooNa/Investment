@@ -277,7 +277,7 @@ async function loadOverseasBalance() {
             return `
                 <tr>
                     <td>${overseasStockLink(symbol, escapeHtml(symbol || '-'), exchange)}</td>
-                    <td>${overseasStockLink(symbol, escapeHtml(row.ovrs_item_name || row.prdt_name || row.name || '-'), exchange)}</td>
+                    <td data-valuation-code="${escapeHtml(symbol)}">${overseasStockLink(symbol, escapeHtml(row.ovrs_item_name || row.prdt_name || row.name || '-'), exchange)}</td>
                     <td>${_formatNumber(row.ovrs_cblc_qty || row.hldg_qty || row.qty)}</td>
                     <td>${_formatUsd(row.now_pric2 || row.price || row.ovrs_now_pric1)}</td>
                 </tr>
@@ -292,6 +292,7 @@ async function loadOverseasBalance() {
                 </table>
             </div>
         `;
+        if (typeof ValuationBadge !== 'undefined') ValuationBadge.attachToRows(resultDiv, 'overseas');
     } catch (e) {
         console.error('[overseas] 통신 오류', e);
         showError(resultDiv, e.name === 'AbortError' ? '요청 시간이 초과되었습니다.' : '통신 오류가 발생했습니다.');
