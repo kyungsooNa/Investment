@@ -462,7 +462,7 @@ function renderThemeLeaders(groups, capturedAt) {
             const rate = parseFloat(l.change_rate || 0);
             const rateClass = rate > 0 ? 'text-red' : (rate < 0 ? 'text-blue' : '');
             return `<div style="display:grid; grid-template-columns:minmax(110px,1fr) auto auto; gap:12px; align-items:center; padding:9px 0; border-top:1px solid var(--border-color,#eee);">
-                <a href="/stock?code=${encodeURIComponent(l.code || '')}" target="_blank" class="stock-link">${escapeHtml(l.name || l.code || '-')}</a>
+                <span data-valuation-code="${escapeHtml(l.code || '')}"><a href="/stock?code=${encodeURIComponent(l.code || '')}" target="_blank" class="stock-link">${escapeHtml(l.name || l.code || '-')}</a></span>
                 <span>${parseInt(l.current_price || 0).toLocaleString()}원</span>
                 <span class="${rateClass}">${rate > 0 ? '+' : ''}${rate.toFixed(2)}%</span>
                 <span style="grid-column:1 / -1; color:#888; font-size:.86em;">최근 3분 ${l.has_recent_trading_value ? formatTradingValue(l.recent_trading_value_won) : '수집 중'} · 누적 ${formatTradingValue(l.trading_value_won)}</span>
@@ -488,6 +488,7 @@ function renderThemeLeaders(groups, capturedAt) {
     }).join('');
     const updated = capturedAt ? `<div style="color:#888; margin:0 0 10px; text-align:right;">기준 ${escapeHtml(capturedAt)} · 1분 자동 갱신</div>` : '';
     div.innerHTML = updated + cards;
+    if (typeof ValuationBadge !== 'undefined') ValuationBadge.attachToRows(div, 'domestic');
 }
 
 function _buildAIAnalysisCandidate(item) {
@@ -791,7 +792,7 @@ function renderRankingTable() {
             rows += `<tr>
                 <td>${item.data_rank || item.rank || '-'}</td>
                 <td>${escapeHtml(item.industry || '-')}</td>
-                <td><a href="/stock?code=${code}" target="_blank" class="stock-link">${escapeHtml(item.hts_kor_isnm || item.name || code)}</a></td>
+                <td data-valuation-code="${escapeHtml(code)}"><a href="/stock?code=${code}" target="_blank" class="stock-link">${escapeHtml(item.hts_kor_isnm || item.name || code)}</a></td>
                 <td>${foreignVal}</td>
                 <td>${instVal}</td>
                 <td>${programVal}</td>
@@ -805,7 +806,7 @@ function renderRankingTable() {
             const mcapRank = ytdMarketCapRank ? ytdMarketCapRank.get(code) : null;
             rows += `<tr>
                 <td>${item.data_rank || item.rank || '-'}</td>
-                <td><a href="/stock?code=${code}" target="_blank" class="stock-link">${escapeHtml(item.name || code)}</a></td>
+                <td data-valuation-code="${escapeHtml(code)}"><a href="/stock?code=${code}" target="_blank" class="stock-link">${escapeHtml(item.name || code)}</a></td>
                 <td>${parseInt(item.current_price || 0).toLocaleString()}</td>
                 <td class="${ytdColor}">${ytdRate.toFixed(2)}%</td>
                 <td>${parseInt(item.base_price || 0).toLocaleString()}</td>
@@ -849,7 +850,7 @@ function renderRankingTable() {
         }
         rows += `<tr>
             <td>${item.data_rank || item.rank || '-'}</td>
-            <td><a href="/stock?code=${code}" target="_blank" class="stock-link">${item.hts_kor_isnm || item.name}</a></td>
+            <td data-valuation-code="${escapeHtml(code)}"><a href="/stock?code=${code}" target="_blank" class="stock-link">${item.hts_kor_isnm || item.name}</a></td>
             <td>${parseInt(item.stck_prpr || 0).toLocaleString()}</td>
             <td class="${color}">${rate}%</td>
             ${extraCols}
@@ -862,6 +863,7 @@ function renderRankingTable() {
     div.innerHTML = `${periodLabel}${ytdLabel}${_renderRankingAIAnalysisPanel(data.length)}<div class="card"><div class="table-container" role="region" aria-label="국내장 랭킹 결과" tabindex="0"><table class="data-table domestic-ranking-table">
         <thead><tr>${headerRow}</tr></thead>
         <tbody>${rows}</tbody></table></div></div>`;
+    if (typeof ValuationBadge !== 'undefined') ValuationBadge.attachToRows(div, 'domestic');
 }
 
 function _renderPeriodRankingLabel(data) {

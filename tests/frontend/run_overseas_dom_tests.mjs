@@ -1116,4 +1116,50 @@ test("미국주식 잔고 종목명 칸에 섹터 대비 밸류에이션 배지�
     "그린 잔고 표에 해외 배지를 붙여야 함");
 });
 
+test("미국장 시가총액 탭 종목명 칸에 섹터 대비 밸류에이션 배지를 붙인다", async () => {
+  const window = makeWindow();
+  window.fetchWithTimeout = async (url) => {
+    if (url.includes("/api/market-mode")) {
+      return { ok: true, json: async () => ({ enabled_market_modes: ["overseas_us"] }) };
+    }
+    if (url.includes("/api/overseas/market-cap")) {
+      return { ok: true, json: async () => ({
+        rt_cd: "0",
+        data: { fx_rate: 1400, items: [{ symbol: "AAPL", name: "Apple", market_cap_usd: 3_000_000_000_000, market_cap_krw: 1 }] },
+      }) };
+    }
+    return { ok: false, json: async () => ({}) };
+  };
+  const attached = [];
+  window.ValuationBadge = { attachToRows: (el, market) => { attached.push({ el, market }); } };
+
+  await window.loadOverseasMarketCap();
+
+  const result = window.document.getElementById("overseas-marketcap-result");
+  const cell = result.querySelector('td[data-valuation-code="AAPL"]');
+  assert(cell && cell.textContent.includes("Apple"), "종목명 칸에 data-valuation-code 가 있어야 함");
+  assert(attached.length === 1 && attached[0].el === result && attached[0].market === "overseas",
+    "그린 표에 해외 배지를 붙여야 함");
+});
+
+test("미국장 모의 거래 내역 심볼 칸에 섹터 대비 밸류에이션 배지를 붙인다", async () => {
+  const window = makeWindow();
+  window.fetchWithTimeout = async (url) => {
+    if (url.includes("/api/market-mode")) {
+      return { ok: true, json: async () => ({ enabled_market_modes: ["overseas_us"] }) };
+    }
+    return tradesResponse(SAMPLE_SUMMARY, [tradeRow({})]);
+  };
+  const attached = [];
+  window.ValuationBadge = { attachToRows: (el, market) => { attached.push({ el, market }); } };
+
+  await window.loadOverseasTrades();
+
+  const result = window.document.getElementById("overseas-trades-result");
+  const cell = result.querySelector('td[data-valuation-code="AAPL"]');
+  assert(cell && cell.querySelector(".stock-link"), "심볼 칸에 data-valuation-code 가 있어야 함");
+  assert(attached.length === 1 && attached[0].el === result && attached[0].market === "overseas",
+    "거래 내역 표에 해외 배지를 붙여야 함");
+});
+
 await run();

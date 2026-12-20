@@ -79,7 +79,7 @@ async function loadTopMarketCap(market = '0001') {
             html += `
                 <tr>
                     <td>${escapeHtml(row.rank || (idx + 1))}</td>
-                    <td><a href="/stock?code=${encodeURIComponent(code)}" target="_blank" class="stock-link">${escapeHtml(row.name)}(${escapeHtml(code)})</a></td>
+                    <td data-valuation-code="${escapeHtml(code)}"><a href="/stock?code=${encodeURIComponent(code)}" target="_blank" class="stock-link">${escapeHtml(row.name)}(${escapeHtml(code)})</a></td>
                     <td>${_formatMarketCapPrice(row.current_price)} <small class="${rate.color}">(${rate.text})</small></td>
                     <td>${_formatMarketCapValue(row.market_cap)}</td>
                 </tr>
@@ -87,6 +87,7 @@ async function loadTopMarketCap(market = '0001') {
         });
         html += '</tbody></table></div>';
         div.innerHTML = html;
+        if (typeof ValuationBadge !== 'undefined') ValuationBadge.attachToRows(div, 'domestic');
     } catch (e) {
         console.error('[marketcap] 시가총액 랭킹 오류', e);
         if (!isLatestRequest()) return;

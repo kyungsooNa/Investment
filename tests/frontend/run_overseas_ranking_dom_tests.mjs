@@ -405,4 +405,30 @@ test("다른 화면으로 이동하면 자동 갱신이 조회하지 않는다",
   assert(urls.length === before, "회귀: 화면을 떠났는데 자동 갱신이 계속 조회함");
 });
 
+test("종목 칸에 섹터 대비 밸류에이션 배지를 붙인다", async () => {
+  const window = await makeWindow();
+  window.fetchWithTimeout = async () => okPayload([APPLE]);
+  const attached = [];
+  window.ValuationBadge = { attachToRows: (el, market) => { attached.push({ el, market }); } };
+
+  await window.loadOverseasRanking("volume");
+
+  const result = window.document.getElementById("overseas-ranking-result");
+  const cell = result.querySelector('td.overseas-ranking-stock[data-valuation-code="AAPL"]');
+  assert(cell && cell.querySelector(".stock-link"), "종목 칸에 data-valuation-code 가 있어야 함");
+  assert(cell.querySelector(".overseas-ranking-symbol").textContent === "AAPL", "심볼 스타일을 유지해야 함");
+  assert(cell.querySelector(".overseas-ranking-name").title === "Apple Inc.", "종목명 스타일과 제목을 유지해야 함");
+  assert(attached.length === 1 && attached[0].el === result && attached[0].market === "overseas",
+    "그린 표에 해외 배지를 붙여야 함");
+
+  result.querySelector(".table-container").scrollLeft = 120;
+  window.fetchWithTimeout = async () => marketPayload([{ ...APPLE, symbol: "NVDA", name: "NVIDIA" }], true);
+  await window.loadOverseasRanking("volume", { autoRefresh: true });
+  assert(result.querySelector('td.overseas-ranking-stock[data-valuation-code="NVDA"]'), "자동 갱신 후 새 종목에 배지를 붙여야 함");
+  assert(attached.length === 2 && attached[1].el === result && attached[1].market === "overseas",
+    "자동 갱신된 표에도 해외 배지를 붙여야 함");
+  assert(result.querySelector(".table-container").scrollLeft === 120, "자동 갱신 시 기존 가로 스크롤을 유지해야 함");
+  assert(result.querySelector(".overseas-ranking-bar")?.style.width === "100%", "거래대금 막대를 유지해야 함");
+});
+
 await run();

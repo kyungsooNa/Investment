@@ -935,7 +935,7 @@ function renderVirtualHoldTable() {
 
         holdBody.insertAdjacentHTML('beforeend', `
             <tr>
-                <td>
+                <td data-valuation-code="${item.code}">
                     ${strategyLabel}
                     <a href="/stock?code=${item.code}" target="_blank" class="stock-link">${stockLabel(item)}</a>
                 </td>
@@ -946,6 +946,7 @@ function renderVirtualHoldTable() {
             </tr>
         `);
     });
+    if (typeof ValuationBadge !== 'undefined') ValuationBadge.attachToRows(holdBody, 'domestic');
 }
 
 function renderVirtualSoldTable() {
@@ -1014,7 +1015,7 @@ function renderVirtualSoldTable() {
 
         soldBody.insertAdjacentHTML('beforeend', `
             <tr>
-                <td>
+                <td data-valuation-code="${item.code}">
                     ${strategyLabel}
                     <a href="/stock?code=${item.code}" target="_blank" class="stock-link">${stockLabel(item)}</a>
                 </td>
@@ -1025,6 +1026,7 @@ function renderVirtualSoldTable() {
             </tr>
         `);
     });
+    if (typeof ValuationBadge !== 'undefined') ValuationBadge.attachToRows(soldBody, 'domestic');
 }
 
 function sortVirtual(table, key) {

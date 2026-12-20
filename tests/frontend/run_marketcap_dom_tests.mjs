@@ -122,4 +122,20 @@ test("비정상 숫자는 NaN 대신 대체 기호로 표시한다", async () =>
   assert(text.includes("-"), "비정상 숫자는 대체 기호로 표시되어야 함");
 });
 
+test("종목명 칸에 밸류에이션 배지를 붙인다", async () => {
+  const window = makeWindow(async () => success([{
+    rank: "1", name: "삼성전자", code: "005930", current_price: "70000", change_rate: "1.2", market_cap: "100",
+  }]));
+  const attached = [];
+  window.ValuationBadge = { attachToRows: (el, market) => { attached.push({ el, market }); } };
+
+  await window.loadTopMarketCap();
+
+  const result = window.document.getElementById("marketcap-result");
+  const cell = result.querySelector('td[data-valuation-code="005930"]');
+  assert(cell && cell.querySelector(".stock-link"), "종목명 칸에 data-valuation-code 가 있어야 함");
+  assert(attached.length === 1 && attached[0].el === result && attached[0].market === "domestic",
+    "그린 표에 국내 배지를 붙여야 함");
+});
+
 await run();
