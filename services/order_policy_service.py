@@ -1,3 +1,4 @@
+import asyncio
 import inspect
 import logging
 from dataclasses import dataclass, field
@@ -63,6 +64,8 @@ class OrderPolicyDecision:
 class OrderPolicyService:
     """Validate order type, exchange, tick size, and order-book safety before broker submit."""
 
+    SELL_CHECK_TIMEOUT_SEC = 3.0  # 매도 사전 조회 1건당 최대 대기 (초)
+
     def __init__(
         self,
         config: OrderPolicyConfig,
@@ -124,17 +127,25 @@ class OrderPolicyService:
 
         security_context: dict[str, Any] = {}
         if self._cfg.security_status_checks_enabled:
-            security_decision = await self._check_security_status(stock_code, exchange, side)
+            security_decision = await self._run_check(
+                side, self._check_security_status(stock_code, exchange, side)
+            )
             security_context = security_decision.context
             if security_decision.blocked:
-                return security_decision
+                if side != OrderSide.SELL or security_decision.rule == "trading_halted_stock":
+                    return security_decision
+                security_decision = self._allow_sell(security_decision, price)
 
         trade_flow_context: dict[str, Any] = {}
         if self._cfg.trade_flow_checks_enabled:
-            trade_flow_decision = await self._check_trade_flow(stock_code, exchange)
+            trade_flow_decision = await self._run_check(
+                side, self._check_trade_flow(stock_code, exchange)
+            )
             trade_flow_context = trade_flow_decision.context
             if trade_flow_decision.blocked:
-                return trade_flow_decision
+                if side != OrderSide.SELL:
+                    return trade_flow_decision
+                trade_flow_decision = self._allow_sell(trade_flow_decision, price)
 
         order_type = "market" if price == 0 else "limit"
         common_context = {**security_context, **trade_flow_context}
@@ -143,16 +154,18 @@ class OrderPolicyService:
             if order_type_blocked is not None:
                 return order_type_blocked
             if self._cfg.order_book_checks_enabled:
-                quote_decision = await self._check_order_book(
+                quote_decision = await self._run_check(side, self._check_order_book(
                     stock_code=stock_code,
                     price=price,
                     qty=qty,
                     side=side,
                     exchange=exchange,
                     order_type=order_type,
-                )
+                ))
                 if quote_decision.blocked:
-                    return quote_decision
+                    if side != OrderSide.SELL:
+                        return quote_decision
+                    quote_decision = self._allow_sell(quote_decision, price)
                 return self._with_context(quote_decision, common_context)
             return OrderPolicyDecision(
                 allowed=True,
@@ -168,19 +181,35 @@ class OrderPolicyService:
             return tick_decision
 
         if self._cfg.order_book_checks_enabled:
-            quote_decision = await self._check_order_book(
+            limit_price = tick_decision.adjusted_price if tick_decision.adjusted_price is not None else price
+            quote_decision = await self._run_check(side, self._check_order_book(
                 stock_code=stock_code,
-                price=tick_decision.adjusted_price if tick_decision.adjusted_price is not None else price,
+                price=limit_price,
                 qty=qty,
                 side=side,
                 exchange=exchange,
                 order_type=order_type,
-            )
+            ))
             if quote_decision.blocked:
-                return quote_decision
+                if side != OrderSide.SELL:
+                    return quote_decision
+                quote_decision = self._allow_sell(quote_decision, limit_price)
             return self._with_context(quote_decision, common_context)
 
         return self._with_context(tick_decision, common_context)
+
+    async def _run_check(self, side: OrderSide, check) -> OrderPolicyDecision:
+        """시세 조회 검사를 실행한다. 매도는 조회 지연이 손절을 늦추지 않도록 시간을 제한한다."""
+        if side != OrderSide.SELL:
+            return await check
+        try:
+            return await asyncio.wait_for(check, timeout=self.SELL_CHECK_TIMEOUT_SEC)
+        except asyncio.TimeoutError:
+            return self._blocked(
+                "sell_check_timeout",
+                "매도 사전 조회가 제한 시간을 넘었습니다.",
+                timeout_sec=self.SELL_CHECK_TIMEOUT_SEC,
+            )
 
     async def _check_trade_flow(
         self,
@@ -477,18 +506,18 @@ class OrderPolicyService:
         order_type: str,
     ) -> OrderPolicyDecision:
         if self._quote_provider is None:
-            return self._quote_failure_decision(stock_code, "quote_provider_missing")
+            return self._quote_failure_decision(stock_code, "quote_provider_missing", price)
 
         try:
             quote_resp = self._quote_provider.get_asking_price(stock_code, exchange=exchange)
             if inspect.isawaitable(quote_resp):
                 quote_resp = await quote_resp
         except Exception as exc:
-            return self._quote_failure_decision(stock_code, str(exc))
+            return self._quote_failure_decision(stock_code, str(exc), price)
 
         if not quote_resp or quote_resp.rt_cd != ErrorCode.SUCCESS.value:
             reason = quote_resp.msg1 if quote_resp else "응답 없음"
-            return self._quote_failure_decision(stock_code, reason)
+            return self._quote_failure_decision(stock_code, reason, price)
 
         quote = self._extract_quote_data(quote_resp.data)
         trading_value = self._to_int(self._pick(
@@ -623,7 +652,7 @@ class OrderPolicyService:
             },
         )
 
-    def _quote_failure_decision(self, stock_code: str, reason: str) -> OrderPolicyDecision:
+    def _quote_failure_decision(self, stock_code: str, reason: str, price: int) -> OrderPolicyDecision:
         if self._cfg.quote_fail_policy == "block":
             return self._blocked(
                 "quote_unavailable",
@@ -639,7 +668,7 @@ class OrderPolicyService:
             allowed=True,
             rule="quote_unavailable",
             reason="quote_check_fail_open",
-            adjusted_price=0,
+            adjusted_price=price,
             severity="pass",
             context={"stock_code": stock_code, "quote_error": reason},
         )
@@ -742,6 +771,24 @@ class OrderPolicyService:
             merged.setdefault(key, value)
         decision.context = merged
         return decision
+
+    def _allow_sell(self, decision: OrderPolicyDecision, price: int) -> OrderPolicyDecision:
+        """매도는 보유를 줄이는 주문이라 유동성/조회 실패로 막지 않고 경고만 남긴다.
+
+        막으면 급락·거래 공백 구간에서 손절과 강제청산이 불가능해져 손실이 더 커진다.
+        """
+        self._logger.warning(
+            f"[OrderPolicy][SELL_ALLOWED] rule={decision.rule} reason={decision.reason} "
+            f"context={decision.context}"
+        )
+        return OrderPolicyDecision(
+            allowed=True,
+            rule=decision.rule,
+            reason=decision.reason,
+            adjusted_price=price,
+            severity="warning",
+            context=decision.context,
+        )
 
     def _blocked(self, rule: str, reason: str, **context) -> OrderPolicyDecision:
         self._logger.warning(

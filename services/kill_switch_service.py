@@ -28,7 +28,7 @@ class KillSwitchService:
     """계좌 보호용 Kill Switch.
 
     일손실 한도 초과, 연속 손실, 연속 API 오류, 체결 이상 시 자동으로 트립(잠금)되어
-    모든 주문 및 전략 실행을 차단한다. 해제는 반드시 운영자가 수동으로 수행한다.
+    신규 매수와 전략 스캔을 차단한다. 보유 종목의 손절/청산 매도는 유지된다. 해제는 반드시 운영자가 수동으로 수행한다.
     """
 
     def __init__(
@@ -55,6 +55,7 @@ class KillSwitchService:
         self._consecutive_losses: int = 0
         self._consecutive_api_errors: int = 0
         self._daily_realized_loss_won: int = 0
+        self._counter_date: str = self._today_key()  # 일별 카운터 기준일 (KST, YYYYMMDD)
 
         # 전략별 Kill Switch 상태 (in-memory + 저장)
         self._strategy_tripped: dict[str, dict[str, Any]] = {}           # 전략명 → trip 메타
@@ -88,6 +89,7 @@ class KillSwitchService:
 
     def get_status(self) -> dict[str, Any]:
         """현재 상태 스냅샷 반환 (API 응답용)."""
+        self._roll_daily_counters()
         return {
             "is_tripped": self._is_tripped,
             "trip_reason": self._trip_reason,
@@ -120,6 +122,7 @@ class KillSwitchService:
         if not self._cfg.enabled:
             return
         async with self._lock:
+            self._roll_daily_counters()
             if profit_won < 0:
                 if count_for_consecutive_loss:
                     self._consecutive_losses += 1
@@ -128,6 +131,9 @@ class KillSwitchService:
                 self._consecutive_losses = 0
 
             self._save_state()
+
+            if profit_won >= 0:
+                return  # 이익 거래로는 트립하지 않는다
 
             meta = {"code": code, "strategy": strategy, "profit_won": profit_won}
 
@@ -304,6 +310,7 @@ class KillSwitchService:
             return
         strategy_name = self._strategy_resolver.to_id(strategy_name)
         async with self._lock:
+            self._roll_daily_counters()
             if pnl_won < 0:
                 self._strategy_consecutive_losses[strategy_name] = (
                     self._strategy_consecutive_losses.get(strategy_name, 0) + 1
@@ -365,12 +372,13 @@ class KillSwitchService:
         return specific or cfg.default_strategy_limit
 
     async def _trip_strategy_locked(self, strategy_name: str, reason: str, metadata: dict) -> None:
-        """Lock 보유 중에 전략 트립 처리."""
+        """Lock 보유 중에 전략 트립 처리. 신규 진입만 막고 보유 청산은 허용한다."""
         now = _now_kst()
         meta = {
             "strategy_name": strategy_name,
             "trip_reason": reason,
             "trip_timestamp": now.isoformat(),
+            "block_side": "buy",
             **metadata,
         }
         self._strategy_tripped[strategy_name] = meta
@@ -408,7 +416,10 @@ class KillSwitchService:
             await self._trip(f"수동 트립 by {operator}: {reason}", {"operator": operator})
 
     async def manual_reset(self, operator: str) -> None:
-        """운영자 수동 해제. is_tripped=False로 전환."""
+        """운영자 수동 해제. is_tripped=False로 전환하고 트립 카운터를 초기화한다.
+
+        카운터를 남기면 해제 직후 첫 손실/오류 1건으로 같은 사유가 다시 트립된다.
+        """
         async with self._lock:
             if not self._is_tripped:
                 return
@@ -417,6 +428,9 @@ class KillSwitchService:
             self._trip_reason = None
             self._trip_timestamp = None
             self._trip_metadata = {}
+            self._daily_realized_loss_won = 0
+            self._consecutive_losses = 0
+            self._consecutive_api_errors = 0
             self._save_state()
 
         self._logger.warning(
@@ -447,6 +461,24 @@ class KillSwitchService:
 
     # ── 내부 ─────────────────────────────────────────────────────────
 
+    @staticmethod
+    def _today_key() -> str:
+        return _now_kst().strftime("%Y%m%d")
+
+    def _roll_daily_counters(self) -> None:
+        """KST 날짜가 바뀌었으면 일별 카운터를 초기화한다. trip 상태는 유지.
+
+        기록/조회 시점에 날짜를 비교하므로 별도 스케줄 없이 휴장·재시작에도 동작한다.
+        """
+        today = self._today_key()
+        if self._counter_date == today:
+            return
+        self._counter_date = today
+        self._daily_realized_loss_won = 0
+        self._consecutive_losses = 0
+        self._strategy_daily_loss_won.clear()
+        self._strategy_consecutive_losses.clear()
+
     async def _trip(self, reason: str, metadata: dict[str, Any]) -> None:
         """트립 상태로 전환. dedup 서비스 경유로 중복 알림 방지. Lock 보유 중에 호출."""
         now = _now_kst()
@@ -466,7 +498,7 @@ class KillSwitchService:
                 "kill_switch:global",
                 "critical",
                 "Kill Switch 트립",
-                f"모든 주문·전략이 차단되었습니다.\n사유: {reason}",
+                f"신규 매수와 전략 스캔이 차단되었습니다. 보유 종목의 손절/청산은 유지됩니다.\n사유: {reason}",
                 metadata,
             )
         else:
@@ -474,7 +506,7 @@ class KillSwitchService:
                 NotificationCategory.SYSTEM,
                 NotificationLevel.CRITICAL,
                 "Kill Switch 트립",
-                f"모든 주문·전략이 차단되었습니다.\n사유: {reason}",
+                f"신규 매수와 전략 스캔이 차단되었습니다. 보유 종목의 손절/청산은 유지됩니다.\n사유: {reason}",
                 metadata,
             )
 
@@ -490,6 +522,7 @@ class KillSwitchService:
                 "consecutive_losses": self._consecutive_losses,
                 "consecutive_api_errors": self._consecutive_api_errors,
                 "daily_realized_loss_won": self._daily_realized_loss_won,
+                "counter_date": self._counter_date,
                 "strategy_tripped": self._strategy_tripped,
                 "strategy_consecutive_losses": self._strategy_consecutive_losses,
                 "strategy_daily_loss_won": self._strategy_daily_loss_won,
@@ -529,6 +562,11 @@ class KillSwitchService:
             self._strategy_daily_loss_won = {
                 _norm(k): int(v) for k, v in state.get("strategy_daily_loss_won", {}).items()
             }
+            # 날짜 기록이 없는 구버전 파일은 마지막 저장 시각을 기준일로 본다.
+            self._counter_date = state.get("counter_date") or datetime.fromtimestamp(
+                self._state_path.stat().st_mtime, tz=KST
+            ).strftime("%Y%m%d")
+            self._roll_daily_counters()
             if self._is_tripped:
                 self._logger.warning(
                     "[KillSwitch] 재시작 후 트립 상태 복원. 사유: %s (트립 시각: %s)",

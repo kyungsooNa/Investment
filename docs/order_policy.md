@@ -56,6 +56,16 @@ ResCommonResponse(
 | `top_of_book_qty_short` | market order | 최우선 호가 잔량보다 주문 수량이 큼 |
 | `quote_unavailable` | market order | 호가 조회 실패. 설정에 따라 fail-open 또는 block |
 
+## 매도(SELL) 예외
+
+매도는 보유를 줄이는 주문이므로 호가 공백·스프레드·슬리피지·잔량·거래대금·체결 흐름 검사와
+시세/호가/종목상태 조회 실패로 차단하지 않는다. 대신 `[OrderPolicy][SELL_ALLOWED]` 경고를 남긴다.
+매도 사전 조회는 1건당 3초로 제한하고, 넘으면 조회 실패와 같게 처리한다(`sell_check_timeout`).
+불리한 가격에 체결될 수 있지만, 막아서 손절하지 못하는 위험이 더 크다고 본다.
+
+매도에도 계속 적용되는 차단: 수량/가격 오류, 거래정지(`trading_halted_stock`), 시장가 매도 비활성화,
+NXT 시장가, 호가단위(`tick_size_policy: block`).
+
 ## Config Example
 
 ```yaml
@@ -79,7 +89,7 @@ order_policy:
 - KRX 시장가 주문은 설정이 허용하면 가능하다.
 - NXT 시장가 주문은 기본적으로 차단한다.
 - 호가 검증을 켜면 `get_asking_price()`를 통해 최우선 매도/매수 호가와 잔량을 확인한다.
-- 호가 조회 실패 시 기본값은 fail-open이지만, 실전 주문에서는 `quote_fail_policy: block`을 권장한다.
+- 호가 조회 실패 시 매수는 기본값(`quote_fail_policy: block`)에서 차단된다. `allow`로 바꾸면 요청 가격 그대로 제출한다.
 
 ## Limit Order Notes
 
