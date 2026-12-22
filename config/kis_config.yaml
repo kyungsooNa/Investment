@@ -35,6 +35,8 @@ paths:
   overseas_stock_price: /uapi/overseas-price/v1/quotations/price
   overseas_stock_dailyprice: /uapi/overseas-price/v1/quotations/dailyprice
   overseas_stock_inquire_balance: /uapi/overseas-stock/v1/trading/inquire-balance
+  overseas_stock_inquire_present_balance: /uapi/overseas-stock/v1/trading/inquire-present-balance
+  overseas_stock_inquire_psamount: /uapi/overseas-stock/v1/trading/inquire-psamount
   overseas_stock_inquire_ccnl: /uapi/overseas-stock/v1/trading/inquire-ccnl
   overseas_stock_inquire_nccs: /uapi/overseas-stock/v1/trading/inquire-nccs
   overseas_stock_order: /uapi/overseas-stock/v1/trading/order

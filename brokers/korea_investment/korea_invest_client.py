@@ -129,6 +129,12 @@ class KoreaInvestApiClient:
     async def get_overseas_balance(self, **kwargs) -> ResCommonResponse:
         return await self._overseas_stock.get_overseas_balance(**kwargs)
 
+    async def get_overseas_present_balance(self) -> ResCommonResponse:
+        return await self._overseas_stock.get_overseas_present_balance()
+
+    async def get_overseas_buying_power(self, **kwargs) -> ResCommonResponse:
+        return await self._overseas_stock.get_overseas_buying_power(**kwargs)
+
     async def inquire_overseas_ccnl(self, **kwargs) -> ResCommonResponse:
         return await self._overseas_stock.inquire_overseas_ccnl(**kwargs)
 

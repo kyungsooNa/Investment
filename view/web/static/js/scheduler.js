@@ -113,6 +113,20 @@ function renderSchedulerStatus(data) {
     renderSchedulerSections(schedulers);
     renderMarketTasks(marketTasks);
     renderUsEntryGate(data.us_entry_gate);
+    renderUsFx(data.us_fx);
+}
+
+function renderUsFx(fx) {
+    const panel = document.getElementById('scheduler-us-fx');
+    if (!panel) return;
+    if (fx?.state === 'ready') {
+        const source = fx.source === 'present_balance' ? 'KIS 체결기준현재잔고' : 'KIS 매수가능금액';
+        panel.textContent = `🟢 USD/KRW ${Number(fx.rate).toFixed(2)}원 · ${source} · ${fx.age_seconds}초 전 조회`;
+    } else if (fx?.state === 'unavailable') {
+        panel.textContent = `🔴 환율 조회 실패 — 신규 매수 차단 (${fx.last_error || 'USD/KRW 미확인'})`;
+    } else {
+        panel.textContent = 'USD/KRW 환율 조회 대기 중';
+    }
 }
 
 function renderUsEntryGate(gate) {

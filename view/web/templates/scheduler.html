@@ -16,6 +16,7 @@
         <div class="card">
             <h3>미국장 신규 진입 조건</h3>
             <div id="scheduler-us-entry-gate" style="white-space:pre-line;line-height:1.6;">시장 국면 조회 중</div>
+            <div id="scheduler-us-fx" style="margin-top:8px;line-height:1.6;">USD/KRW 환율 조회 대기</div>
         </div>
         {% endif %}
 
@@ -49,7 +50,7 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/js/scheduler.js?v=16"></script>
+<script src="/static/js/scheduler.js?v=17"></script>
 <script>
     window.SCHEDULER_MARKET = '{{ scheduler_market|default("domestic") }}';
     loadSchedulerStatus();

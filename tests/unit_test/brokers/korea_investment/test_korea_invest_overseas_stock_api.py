@@ -32,6 +32,8 @@ def overseas_api(overseas_env):
         "overseas_stock_price": "/uapi/overseas-price/v1/quotations/price",
         "overseas_stock_dailyprice": "/uapi/overseas-price/v1/quotations/dailyprice",
         "overseas_stock_inquire_balance": "/uapi/overseas-stock/v1/trading/inquire-balance",
+        "overseas_stock_inquire_present_balance": "/uapi/overseas-stock/v1/trading/inquire-present-balance",
+        "overseas_stock_inquire_psamount": "/uapi/overseas-stock/v1/trading/inquire-psamount",
         "overseas_stock_inquire_ccnl": "/uapi/overseas-stock/v1/trading/inquire-ccnl",
         "overseas_stock_inquire_nccs": "/uapi/overseas-stock/v1/trading/inquire-nccs",
         "overseas_stock_order": "/uapi/overseas-stock/v1/trading/order",
@@ -43,6 +45,10 @@ def overseas_api(overseas_env):
             "dailyprice": "HHDFS76240000",
             "inquire_balance_real": "TTTS3012R",
             "inquire_balance_paper": "VTTS3012R",
+            "inquire_present_balance_real": "CTRP6504R",
+            "inquire_present_balance_paper": "VTRP6504R",
+            "inquire_psamount_real": "TTTS3007R",
+            "inquire_psamount_paper": "VTTS3007R",
             "inquire_ccnl_real": "TTTS3035R",
             "inquire_ccnl_paper": "VTTS3035R",
             "inquire_nccs_real": "TTTS3018R",
@@ -242,6 +248,30 @@ async def test_get_overseas_balance_params(overseas_api):
     assert params["CANO"] == "12345678"
     assert params["OVRS_EXCG_CD"] == "NASD"
     assert params["TR_CRCY_CD"] == "USD"
+
+
+@pytest.mark.parametrize("paper, tr_id", [(True, "VTRP6504R"), (False, "CTRP6504R")])
+async def test_get_overseas_present_balance(overseas_api, overseas_env, paper, tr_id):
+    overseas_env.is_paper_trading = paper
+    await overseas_api.get_overseas_present_balance()
+    assert overseas_api.call_api.await_args.args == ("GET", EndpointKey.OVERSEAS_STOCK_INQUIRE_PRESENT_BALANCE)
+    assert overseas_api.call_api.await_args.kwargs["params"] == {
+        "CANO": "12345678", "ACNT_PRDT_CD": "01", "WCRC_FRCR_DVSN_CD": "02",
+        "NATN_CD": "840", "TR_MKET_CD": "00", "INQR_DVSN_CD": "00",
+    }
+    assert overseas_api._headers.build()["tr_id"] == tr_id
+
+
+@pytest.mark.parametrize("paper, tr_id", [(True, "VTTS3007R"), (False, "TTTS3007R")])
+async def test_get_overseas_buying_power(overseas_api, overseas_env, paper, tr_id):
+    overseas_env.is_paper_trading = paper
+    await overseas_api.get_overseas_buying_power(symbol="QQQ", limit_price="1.4")
+    assert overseas_api.call_api.await_args.args == ("GET", EndpointKey.OVERSEAS_STOCK_INQUIRE_PSAMOUNT)
+    assert overseas_api.call_api.await_args.kwargs["params"] == {
+        "CANO": "12345678", "ACNT_PRDT_CD": "01", "OVRS_EXCG_CD": "NASD",
+        "OVRS_ORD_UNPR": "1.4", "ITEM_CD": "QQQ",
+    }
+    assert overseas_api._headers.build()["tr_id"] == tr_id
 
 
 @pytest.mark.asyncio

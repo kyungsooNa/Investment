@@ -370,6 +370,19 @@ async def test_overseas_scheduler_status_exposes_entry_gate_conditions(web_clien
     assert gate["recovery_close_buffer_pct"] == 3.00
 
 
+def test_overseas_scheduler_status_exposes_fx_health_without_query(web_client, mock_web_ctx):
+    fx_status = {"state": "unavailable", "rate": None, "source": None,
+                 "age_seconds": None, "last_error": "USD 환율 누락"}
+    mock_web_ctx.overseas_fx_service = MagicMock()
+    mock_web_ctx.overseas_fx_service.get_status.return_value = fx_status
+
+    data = web_client.get("/api/scheduler/status?market=overseas_us").json()
+
+    assert data["us_fx"] == fx_status
+    mock_web_ctx.overseas_fx_service.get_status.assert_called_once()
+    mock_web_ctx.overseas_fx_service.get_rate.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_scheduler_status_without_market_keeps_all_market_tasks(web_client, mock_web_ctx):
     """market 미지정 호출은 기존처럼 전체 시장 태스크를 반환한다."""

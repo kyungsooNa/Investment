@@ -42,6 +42,7 @@ class OverseasIntradayTask(SchedulableTask):
         us_market_calendar_service=None,
         shadow_journal=None,
         ohlcv_cache=None,
+        fx_service=None,
         check_interval_sec: Optional[int] = None,
         session_prepare_delay_min: int = 5,
         eod_exit_before_min: int = 10,
@@ -53,6 +54,7 @@ class OverseasIntradayTask(SchedulableTask):
         self._us_mcs = us_market_calendar_service
         self._journal = shadow_journal
         self._ohlcv_cache = ohlcv_cache
+        self._fx_service = fx_service
         self._check_interval_sec = check_interval_sec or self.CHECK_INTERVAL_SEC
         self._prepare_delay_min = session_prepare_delay_min
         self._eod_exit_before_min = eod_exit_before_min
@@ -158,6 +160,8 @@ class OverseasIntradayTask(SchedulableTask):
                 "warmup",
                 f"개장 후 {self._prepare_delay_min}분 세션 준비 대기 중입니다.",
             )
+            if self._fx_service is not None:
+                await self._fx_service.get_rate()
             return
 
         eod_window = self._is_eod_window(now, today)
@@ -221,6 +225,9 @@ class OverseasIntradayTask(SchedulableTask):
         # 폴링 패스마다 파일로 내린다 — EOD 까지 메모리에 들고 있으면 세션 중 재시작
         # 한 번에 그날 기록이 통째로 사라진다(2026-08-05 실측 유실).
         self._flush_journal(today)
+        # 진입 신호가 없는 동안에도 환율 상태를 갱신한다. 가격 평가·청산 이후 실행.
+        if self._fx_service is not None:
+            await self._fx_service.get_rate()
 
     async def _retry_eod_exits(self, today: str) -> None:
         """EOD 청산이 거부돼 남은 당일매매 보유를 이후 EOD 패스마다 다시 청산한다.

@@ -32,6 +32,8 @@ ASYNC_DELEGATIONS = [
     ("get_overseas_price", "_overseas_stock", "get_overseas_price", ("AAPL",), {}),
     ("get_overseas_dailyprice", "_overseas_stock", "get_overseas_dailyprice", ("AAPL",), {}),
     ("get_overseas_balance", "_overseas_stock", "get_overseas_balance", (), {}),
+    ("get_overseas_present_balance", "_overseas_stock", "get_overseas_present_balance", (), {}),
+    ("get_overseas_buying_power", "_overseas_stock", "get_overseas_buying_power", (), {"symbol": "QQQ", "limit_price": "1.4"}),
     ("inquire_overseas_ccnl", "_overseas_stock", "inquire_overseas_ccnl", (), {}),
     ("inquire_overseas_unfilled", "_overseas_stock", "inquire_overseas_unfilled", (), {}),
     ("place_overseas_limit_order", "_overseas_stock", "place_overseas_limit_order", (), {"symbol": "AAPL"}),

@@ -123,6 +123,12 @@ class KoreaInvestTrIdProvider:
     def overseas_stock_inquire_balance(self) -> str:
         return self.overseas_stock(self._overseas_mode_leaf("inquire_balance"))
 
+    def overseas_stock_inquire_present_balance(self) -> str:
+        return self.overseas_stock(self._overseas_mode_leaf("inquire_present_balance"))
+
+    def overseas_stock_inquire_psamount(self) -> str:
+        return self.overseas_stock(self._overseas_mode_leaf("inquire_psamount"))
+
     def overseas_stock_inquire_ccnl(self) -> str:
         return self.overseas_stock(self._overseas_mode_leaf("inquire_ccnl"))
 

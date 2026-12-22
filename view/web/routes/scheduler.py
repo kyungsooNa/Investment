@@ -155,6 +155,11 @@ async def get_scheduler_status(market: str | None = None):
     if market is None:
         status["market_tasks"] = _market_task_status(ctx)
     if selected_market == "overseas_us":
+        fx_service = getattr(ctx, "overseas_fx_service", None)
+        if fx_service is not None:
+            fx_status = fx_service.get_status()
+            if isinstance(fx_status, dict):
+                status["us_fx"] = fx_status
         regime = getattr(ctx, "us_market_regime_service", None)
         classify = getattr(regime, "classify", None)
         if asyncio.iscoroutinefunction(classify):

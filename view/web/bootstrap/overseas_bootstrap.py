@@ -23,6 +23,7 @@ from services.overseas_candidate_service import OverseasCandidateService, Overse
 from services.overseas_channel_breakout_dryrun_service import OverseasChannelBreakoutDryRunService
 from services.overseas_dryrun_suite_service import OverseasDryRunSuiteService
 from services.overseas_fill_reconcile_service import OverseasFillReconcileService
+from services.overseas_fx_service import OverseasFxService
 from services.overseas_intraday_buyable_gap_up_service import OverseasIntradayBuyableGapUpService
 from services.overseas_intraday_channel_breakout_service import (
     OverseasIntradayChannelBreakoutService,
@@ -35,7 +36,7 @@ from services.overseas_intraday_vbo_service import OverseasIntradayVBOService
 from services.overseas_inverse_etf_dryrun_service import OverseasInverseEtfDryRunService
 from services.overseas_order_execution_service import OverseasOrderExecutionService
 from services.overseas_pocket_pivot_dryrun_service import OverseasPocketPivotDryRunService
-from services.overseas_position_sizing_service import OverseasPositionSizingService, extract_fx_krw_per_usd
+from services.overseas_position_sizing_service import OverseasPositionSizingService
 from services.overseas_reconcile_service import OverseasReconcileService
 from services.overseas_risk_gate_service import OverseasRiskGateService
 from services.overseas_rsi2_dryrun_service import OverseasRSI2DryRunService
@@ -124,6 +125,7 @@ class OverseasBootstrap:
         ctx.overseas_osb_dryrun_service = None
         ctx.overseas_inverse_etf_dryrun_service = None
         ctx.overseas_dryrun_task = None
+        ctx.overseas_fx_service = OverseasFxService(ctx.broker, logger=ctx.logger)
         self._build_market_regime()
         if getattr(ctx, "event_shadow_journal_service", None) is None:
             ctx.event_shadow_journal_service = EventShadowJournalService(
@@ -151,13 +153,7 @@ class OverseasBootstrap:
             logger=ctx.logger,
         )
 
-        async def _overseas_fx_provider():
-            # KIS 해외 잔고(읽기 전용)에서 USD/KRW 환율 추출. 실패 시 None → KRW 생략.
-            try:
-                resp = await ctx.broker.get_overseas_balance()
-            except Exception:
-                return None
-            return extract_fx_krw_per_usd(getattr(resp, "data", None))
+        _overseas_fx_provider = ctx.overseas_fx_service.get_rate
 
         ctx.overseas_vbo_dryrun_service = OverseasVBODryRunService(
             candidate_service=ctx.overseas_candidate_service,
@@ -254,19 +250,6 @@ class OverseasBootstrap:
             universe_refresh=_refresh_overseas_universe,
         )
         self._build_intraday_strategies(overseas_stock_cfg, overseas_position_sizing_service)
-
-    def _fx_provider(self):
-        """USD/KRW 환율 조회 async callable. 리스크 게이트의 원화 환산에 쓴다."""
-        ctx = self._ctx
-
-        async def _provider():
-            try:
-                resp = await ctx.broker.get_overseas_balance()
-            except Exception:
-                return None
-            return extract_fx_krw_per_usd(getattr(resp, "data", None))
-
-        return _provider
 
     def _build_market_regime(self) -> None:
         """미국장 국면 판정 서비스 + 개장 전 일일 갱신 태스크 조립.
@@ -422,7 +405,7 @@ class OverseasBootstrap:
         strategy_services: list = []
         overseas_risk_gate = OverseasRiskGateService(
             config=getattr(ctx.full_config, "risk_gate", None),
-            fx_provider=self._fx_provider(),
+            fx_provider=ctx.overseas_fx_service.get_rate,
             operating_profile=str(getattr(ctx.full_config, "operating_profile", "canary")),
             is_real_mode_provider=lambda: not bool(
                 getattr(getattr(ctx, "env", None), "is_paper_trading", True)
@@ -554,6 +537,7 @@ class OverseasBootstrap:
             market_clock=intraday_us_clock,
             us_market_calendar_service=us_calendar,
             shadow_journal=paper_journal, ohlcv_cache=intraday_ohlcv_cache,
+            fx_service=ctx.overseas_fx_service,
             check_interval_sec=getattr(vbo_cfg, "poll_interval_sec", 60),
             session_prepare_delay_min=getattr(vbo_cfg, "session_prepare_delay_min", 5),
             eod_exit_before_min=getattr(vbo_cfg, "eod_exit_before_min", 10),
