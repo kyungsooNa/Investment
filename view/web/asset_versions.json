@@ -112,8 +112,8 @@
     "sha256": "df8fdc60919b340cd307c40bfb26686749bf4cc47e8f39e0298b1481c0f923f8"
   },
   "js/scheduler.js": {
-    "version": 16,
-    "sha256": "935079cc03841025b3f36fc2087fb14279168cc7b7d05ec0ca955a7ae140815c"
+    "version": 17,
+    "sha256": "43cd9269524905fb410c6ac0b43f5f378110564160ee795cda6f9582f5b77e62"
   },
   "js/stock.js": {
     "version": 19,

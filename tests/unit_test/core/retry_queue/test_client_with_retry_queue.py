@@ -218,6 +218,8 @@ class TestAsyncMethodThroughQueue:
             ("inquire_time_itemchartprice", "quotation_ohlcv"),
             ("inquire_time_dailychartprice", "quotation_ohlcv"),
             ("get_account_balance", "account_balance"),
+            ("get_overseas_present_balance", "account_balance"),
+            ("get_overseas_buying_power", "account_balance"),
             ("inquire_daily_ccld", "account_reconciliation"),
             ("inquire_unfilled_orders", "account_reconciliation"),
             ("get_overseas_dailyprice", "quotation_overseas"),

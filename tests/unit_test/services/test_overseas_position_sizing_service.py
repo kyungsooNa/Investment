@@ -94,3 +94,19 @@ def test_extract_fx_nonpositive_returns_none():
 def test_extract_fx_non_dict_returns_none():
     assert extract_fx_krw_per_usd(None) is None
     assert extract_fx_krw_per_usd([1, 2, 3]) is None
+
+
+def test_extract_fx_explicit_usd_only_from_multicurrency_response():
+    data = {"output2": [
+        {"crcy_cd": "CNY", "frst_bltn_exrt": "200.28"},
+        {"crcy_cd": "USD", "frst_bltn_exrt": "1340.90"},
+    ]}
+    assert extract_fx_krw_per_usd(data, require_currency=True) == 1340.9
+    assert extract_fx_krw_per_usd({"output2": data["output2"][:1]}, require_currency=True) is None
+    assert extract_fx_krw_per_usd({"output2": {"frst_bltn_exrt": "1340"}}, require_currency=True) is None
+
+
+@pytest.mark.parametrize("rate, expected", [("1340.90", 1340.9), ("nan", None), ("inf", None)])
+def test_extract_fx_from_buying_power(rate, expected):
+    data = {"output": {"tr_crcy_cd": "USD", "exrt": rate}}
+    assert extract_fx_krw_per_usd(data, require_currency=True) == expected

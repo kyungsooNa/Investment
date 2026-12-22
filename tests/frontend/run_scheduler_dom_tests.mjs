@@ -20,6 +20,7 @@ const SCAFFOLD = `
 <button id="scheduler-stop-btn">전체 정지</button>
 <div id="scheduler-strategies"></div>
 <div id="scheduler-market-tasks"></div>
+<div id="scheduler-us-fx"></div>
 <div id="scheduler-history-tabs"></div>
 <table><tbody id="scheduler-history-body"></tbody></table>
 <div id="scheduler-history-pagination"></div>
@@ -43,6 +44,15 @@ function makeWindow() {
   window.document.body.appendChild(script);
   return window;
 }
+
+test("미국장 환율 조회 상태와 매수 차단 사유를 표시한다", async () => {
+  const window = makeWindow();
+  const panel = window.document.getElementById("scheduler-us-fx");
+  window.renderUsFx({ state: "ready", rate: 1340.9, source: "buying_power", age_seconds: 6 });
+  assert(panel.textContent.includes("1340.90원") && panel.textContent.includes("KIS 매수가능금액"), panel.textContent);
+  window.renderUsFx({ state: "unavailable", last_error: "USD 환율 누락" });
+  assert(panel.textContent.includes("신규 매수 차단") && panel.textContent.includes("USD 환율 누락"), panel.textContent);
+});
 
 test("미국장 태스크 기반 스케줄러는 시작/정지 버튼을 숨기고 잠금 상태를 설명한다", async () => {
   const window = makeWindow();

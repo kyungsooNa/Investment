@@ -34,26 +34,34 @@ def _to_float(value: Any) -> float:
         return 0.0
 
 
-def extract_fx_krw_per_usd(balance_data: Any) -> Optional[float]:
+def extract_fx_krw_per_usd(balance_data: Any, *, require_currency: bool = False) -> Optional[float]:
     """KIS 잔고 응답(raw dict)에서 USD/KRW 환율을 관용적으로 추출한다.
 
-    output1(보유종목 list)·output2(요약 dict 또는 list)를 후보 키로 탐색해
-    첫 양수 환율을 반환한다. 없거나 비양수면 None(→ KRW 환산 생략).
+    통화 코드가 명시된 USD 행을 우선한다. 실주문 위험검사 경로는 통화 코드가
+    없는 응답도 거부하며, 기존 조회 형식은 통화 코드 없이 사용할 수 있다.
     """
     if not isinstance(balance_data, dict):
         return None
     sections: list[dict] = []
-    for key in ("output1", "output2"):
+    for key in ("output2", "output", "output1"):
         sec = balance_data.get(key)
         if isinstance(sec, list):
             sections.extend(s for s in sec if isinstance(s, dict))
         elif isinstance(sec, dict):
             sections.append(sec)
+    usd_rows = []
+    unspecified_rows = []
     for sec in sections:
+        currency = str(sec.get("crcy_cd") or sec.get("tr_crcy_cd") or "").strip().upper()
+        if currency == "USD":
+            usd_rows.append(sec)
+        elif not currency:
+            unspecified_rows.append(sec)
+    for sec in usd_rows + ([] if require_currency else unspecified_rows):
         for fx_key in _FX_RATE_KEYS:
             if fx_key in sec:
                 rate = _to_float(sec.get(fx_key))
-                if rate > 0:
+                if math.isfinite(rate) and rate > 0:
                     return rate
     return None
 

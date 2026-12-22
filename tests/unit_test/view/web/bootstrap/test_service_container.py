@@ -1654,8 +1654,8 @@ def test_domestic_active_without_overseas_enabled_skips_dryrun_task(patched_serv
 
 
 @pytest.mark.asyncio
-async def test_overseas_fx_provider_extracts_rate_from_balance(patched_service_container_deps):
-    """배선된 fx_provider 는 broker 잔고 응답에서 USD/KRW 환율을 추출한다(실패 시 None)."""
+async def test_overseas_fx_provider_is_shared_and_selects_usd(patched_service_container_deps):
+    """장중 위험검사와 마감 후 dry-run이 USD 환율 캐시를 공유한다."""
     from config.config_loader import AppConfig
     from view.web.bootstrap.service_container import ServiceContainer
 
@@ -1664,11 +1664,14 @@ async def test_overseas_fx_provider_extracts_rate_from_balance(patched_service_c
     ctx.full_config = AppConfig(
         web={"host": "localhost", "port": 8080},
         market_mode="overseas_us",
-        overseas_stock={"dryrun_slot_usd": 750.0},
+        overseas_stock={"dryrun_slot_usd": 750.0, "intraday_vbo": {"enabled": True}},
     )
     ctx.overseas_stock_code_repository = MagicMock()
-    ctx.broker.get_overseas_balance = AsyncMock(
-        return_value=SimpleNamespace(data={"output2": {"frst_bltn_exrt": "1357.5"}})
+    ctx.broker.get_overseas_present_balance = AsyncMock(
+        return_value=SimpleNamespace(rt_cd="0", data={"output2": [
+            {"crcy_cd": "CNY", "frst_bltn_exrt": "200.28"},
+            {"crcy_cd": "USD", "frst_bltn_exrt": "1357.5"},
+        ]})
     )
 
     with patch("view.web.bootstrap.overseas_bootstrap.OverseasPositionSizingService", autospec=True), \
@@ -1679,10 +1682,9 @@ async def test_overseas_fx_provider_extracts_rate_from_balance(patched_service_c
 
     fx_provider = dryrun_cls.call_args.kwargs["fx_provider"]
     assert await fx_provider() == 1357.5
-
-    # 잔고 조회 실패 시 None → KRW 환산 생략
-    ctx.broker.get_overseas_balance = AsyncMock(side_effect=RuntimeError("boom"))
-    assert await fx_provider() is None
+    assert ctx.overseas_risk_gate_service._fx_provider == fx_provider
+    assert await ctx.overseas_risk_gate_service.notional_krw(limit_price_usd=100, qty=2) == 271500
+    ctx.broker.get_overseas_present_balance.assert_awaited_once()
 
 
 def test_service_container_wires_execution_strength_recorder(patched_service_container_deps):

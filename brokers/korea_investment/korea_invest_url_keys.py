@@ -37,6 +37,8 @@ class EndpointKey(str, Enum):
     OVERSEAS_STOCK_PRICE = "overseas_stock_price"
     OVERSEAS_STOCK_DAILYPRICE = "overseas_stock_dailyprice"
     OVERSEAS_STOCK_INQUIRE_BALANCE = "overseas_stock_inquire_balance"
+    OVERSEAS_STOCK_INQUIRE_PRESENT_BALANCE = "overseas_stock_inquire_present_balance"
+    OVERSEAS_STOCK_INQUIRE_PSAMOUNT = "overseas_stock_inquire_psamount"
     OVERSEAS_STOCK_INQUIRE_CCNL = "overseas_stock_inquire_ccnl"
     OVERSEAS_STOCK_INQUIRE_NCCS = "overseas_stock_inquire_nccs"
     OVERSEAS_STOCK_ORDER = "overseas_stock_order"

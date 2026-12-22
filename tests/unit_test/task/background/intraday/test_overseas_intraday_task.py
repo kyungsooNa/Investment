@@ -33,7 +33,7 @@ def _price(value):
 
 
 def _task(*, now=None, operating=True, trading_day=True, early_close=False, watch=("AAA",),
-          journal=None):
+          journal=None, fx_service=None):
     clock = MagicMock()
     clock.get_current_kst_time = MagicMock(return_value=now or _ny(10, 0))
     clock.get_current_kst_date_str = MagicMock(return_value="20260512")
@@ -59,6 +59,7 @@ def _task(*, now=None, operating=True, trading_day=True, early_close=False, watc
         market_clock=clock,
         us_market_calendar_service=us_mcs,
         shadow_journal=journal,
+        fx_service=fx_service,
         logger=MagicMock(),
         session_prepare_delay_min=5,
         eod_exit_before_min=10,
@@ -94,6 +95,20 @@ async def test_tick_waits_for_session_prepare_delay():
     await t.task._tick()
 
     t.vbo.prepare_session.assert_not_awaited()
+
+
+async def test_fx_health_refreshed_during_warmup_and_after_polling():
+    fx = SimpleNamespace(get_rate=AsyncMock(return_value=None))
+    t = _task(now=_ny(9, 32), fx_service=fx)
+    await t.task._tick()
+    fx.get_rate.assert_awaited_once()
+    t.clock.get_current_kst_time.return_value = _ny(10, 0)
+    await t.task._tick()
+    t.vbo.on_price.assert_awaited_once()
+    assert fx.get_rate.await_count == 2
+    t.clock.is_market_operating_hours.return_value = False
+    await t.task._tick()
+    assert fx.get_rate.await_count == 2
 
 
 @pytest.mark.asyncio

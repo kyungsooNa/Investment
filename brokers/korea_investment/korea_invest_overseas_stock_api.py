@@ -222,6 +222,35 @@ class KoreaInvestOverseasStockApi(KoreaInvestApiTrading):
             retry_count=1,
         )
 
+    async def get_overseas_present_balance(self) -> ResCommonResponse:
+        """미국장 체결기준현재잔고 — 보유종목 없이도 통화별 환율을 조회한다."""
+        cano, acnt_prdt_cd = self._account_parts()
+        self._set_tr_header(self._trid_provider.overseas_stock_inquire_present_balance())
+        return await self.call_api(
+            "GET", EndpointKey.OVERSEAS_STOCK_INQUIRE_PRESENT_BALANCE,
+            params={
+                "CANO": cano, "ACNT_PRDT_CD": acnt_prdt_cd,
+                "WCRC_FRCR_DVSN_CD": "02", "NATN_CD": "840",
+                "TR_MKET_CD": "00", "INQR_DVSN_CD": "00",
+            },
+            retry_count=1,
+        )
+
+    async def get_overseas_buying_power(self, *, symbol: str, limit_price: str,
+                                        exchange: OverseasExchange | str = OverseasExchange.NASD) -> ResCommonResponse:
+        """해외주식 매수가능금액 및 환율 읽기 전용 조회."""
+        cano, acnt_prdt_cd = self._account_parts()
+        self._set_tr_header(self._trid_provider.overseas_stock_inquire_psamount())
+        return await self.call_api(
+            "GET", EndpointKey.OVERSEAS_STOCK_INQUIRE_PSAMOUNT,
+            params={
+                "CANO": cano, "ACNT_PRDT_CD": acnt_prdt_cd,
+                "OVRS_EXCG_CD": self._as_exchange(exchange).value,
+                "OVRS_ORD_UNPR": str(limit_price), "ITEM_CD": symbol.upper(),
+            },
+            retry_count=1,
+        )
+
     async def inquire_overseas_ccnl(
         self,
         *,
