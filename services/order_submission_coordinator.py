@@ -9,6 +9,7 @@ from common.types import (
     OrderState,
     ResCommonResponse,
 )
+from services.data_quality_service import DataQualityService
 from services.notification_service import NotificationCategory, NotificationLevel
 
 
@@ -283,7 +284,17 @@ class OrderSubmissionCoordinator:
                     price=price,
                     qty=qty,
                 )
-                if not quality.ok:
+                if (
+                    not quality.ok
+                    and side == OrderSide.SELL
+                    and quality.reason == DataQualityService.REASON_STALE_PRICE
+                ):
+                    # 체결이 뜸한 종목일수록 틱이 오래된다. 매도까지 막으면 손절을 못 한다.
+                    self.logger.warning(
+                        f"오래된 시세지만 매도는 허용: stock_code={stock_code}, "
+                        f"latency={quality.latency_sec}"
+                    )
+                elif not quality.ok:
                     msg = f"데이터 품질 차단: {quality.reason}"
                     self.logger.error(
                         f"{msg} stock_code={stock_code}, side={side.value}, "

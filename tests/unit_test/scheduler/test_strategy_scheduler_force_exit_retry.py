@@ -30,6 +30,9 @@ def _scheduler(**attrs):
     scheduler._signal_history = []
     scheduler._strategies = []
     scheduler._force_exit_retry_tasks = {}
+    scheduler._force_exit_failed = {}
+    scheduler._force_exit_retry_at = {}
+    scheduler._force_exit_progress = {}
     tm = MagicMock()
     tm.get_current_kst_time.return_value = NOW
     tm.get_market_close_time.return_value = CLOSE

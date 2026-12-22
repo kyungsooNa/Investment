@@ -434,3 +434,81 @@ async def test_save_state_atomic_preserves_file_on_write_failure(cfg, mock_notif
     assert state_file.read_text(encoding="utf-8") == original
     leftover = [p for p in os.listdir(tmp_path) if p.endswith(".tmp")]
     assert leftover == []
+
+
+# ── 일별 카운터 날짜 경계 / 해제 후 재트립 ────────────────────────────
+
+
+def _kst(day, hour=10):
+    return KST.localize(datetime(2026, 12, day, hour))
+
+
+async def test_daily_loss_does_not_accumulate_across_days(cfg, mock_notif, logger, tmp_path):
+    """이틀에 나뉜 손실의 합이 일손실 한도를 넘어도 트립하지 않는다."""
+    ks = _make_ks(cfg, mock_notif, logger, tmp_path)
+    with patch("services.kill_switch_service._now_kst", return_value=_kst(21)):
+        await ks.record_trade_result(-600_000, "A", "s")
+        await ks.record_strategy_trade_result("s", -600_000)
+    with patch("services.kill_switch_service._now_kst", return_value=_kst(22)):
+        await ks.record_trade_result(-450_000, "B", "s")
+        await ks.record_strategy_trade_result("s", -450_000)
+        status = ks.get_status()
+
+    assert status["is_tripped"] is False
+    assert status["daily_realized_loss_won"] == -450_000
+    assert status["consecutive_losses"] == 1
+    assert list(ks._strategy_daily_loss_won.values()) == [-450_000]
+    assert list(ks._strategy_consecutive_losses.values()) == [1]
+
+
+async def test_daily_counters_survive_same_day_restart_and_reset_next_day(cfg, mock_notif, logger, tmp_path):
+    cfg = cfg.model_copy(update={"state_file_path": str(tmp_path / "ks.json")})
+    with patch("services.kill_switch_service._now_kst", return_value=_kst(21)):
+        ks = KillSwitchService(cfg, mock_notif, logger)
+        await ks.record_trade_result(-600_000, "A", "s")
+        assert KillSwitchService(cfg, mock_notif, logger).get_status()["daily_realized_loss_won"] == -600_000
+    with patch("services.kill_switch_service._now_kst", return_value=_kst(22)):
+        assert KillSwitchService(cfg, mock_notif, logger).get_status()["daily_realized_loss_won"] == 0
+
+
+async def test_day_change_keeps_trip_state(cfg, mock_notif, logger, tmp_path):
+    ks = _make_ks(cfg, mock_notif, logger, tmp_path)
+    with patch("services.kill_switch_service._now_kst", return_value=_kst(21)):
+        await ks.record_trade_result(-1_000_000, "A", "s")
+    with patch("services.kill_switch_service._now_kst", return_value=_kst(22)):
+        assert ks.get_status()["is_tripped"] is True
+
+
+async def test_legacy_state_without_date_uses_file_mtime(cfg, mock_notif, logger, tmp_path):
+    path = tmp_path / "ks.json"
+    path.write_text(json.dumps({"daily_realized_loss_won": -900_000}), encoding="utf-8")
+    old = _kst(1).timestamp()
+    os.utime(path, (old, old))
+    cfg = cfg.model_copy(update={"state_file_path": str(path)})
+    with patch("services.kill_switch_service._now_kst", return_value=_kst(22)):
+        assert KillSwitchService(cfg, mock_notif, logger).get_status()["daily_realized_loss_won"] == 0
+
+
+async def test_manual_reset_does_not_retrip_on_next_trade(cfg, mock_notif, logger, tmp_path):
+    ks = _make_ks(cfg, mock_notif, logger, tmp_path)
+    await ks.record_trade_result(-1_050_000, "A", "s")
+    assert ks._is_tripped is True
+
+    await ks.manual_reset("op")
+    await ks.record_trade_result(100_000, "B", "s")
+    await ks.record_trade_result(-10_000, "C", "s")
+    await ks.record_api_failure("x")
+
+    assert ks._is_tripped is False
+
+
+async def test_auto_strategy_trip_blocks_buy_only(mock_notif, logger, cfg, tmp_path):
+    from config.config_loader import RiskGateConfig, RiskGateStrategyLimitConfig
+
+    ks = _make_ks(cfg, mock_notif, logger, tmp_path)
+    ks._risk_gate_config = RiskGateConfig(
+        default_strategy_limit=RiskGateStrategyLimitConfig(max_consecutive_losses_for_kill=1)
+    )
+    await ks.record_strategy_trade_result("s", -1)
+
+    assert ks.is_strategy_tripped("s")["block_side"] == "buy"

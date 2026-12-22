@@ -359,10 +359,35 @@ async def test_sell_with_non_positive_price_skips_amount_and_exposure_checks():
 async def test_active_order_count_over_limit_blocks():
     svc, _, _ = _service(config=RiskGateConfig(max_pending_orders=2))
 
-    result = await svc.validate_order("005930", 70_000, 1, OrderSide.SELL, Exchange.KRX, 2)
+    result = await svc.validate_order("005930", 70_000, 1, OrderSide.BUY, Exchange.KRX, 2)
 
     assert result.rt_cd == ErrorCode.RISK_GATE_BLOCKED.value
     assert "진행 중 주문 수 초과" in result.msg1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["strategy:x", "strategy_force_exit:x", "manual:수동매매"])
+async def test_active_order_count_over_limit_allows_sell(source):
+    """보유를 줄이는 매도는 진행 중 주문 수 한도로 막지 않는다."""
+    svc, _, _ = _service(config=RiskGateConfig(max_pending_orders=2))
+
+    assert await svc.validate_order(
+        "005930", 70_000, 1, OrderSide.SELL, Exchange.KRX, 2, source=source
+    ) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["strategy:x", "manual:수동매매"])
+async def test_kill_switch_allows_position_reducing_sell(source):
+    """Kill Switch 는 신규 매수만 막고 손절/청산 매도는 허용한다."""
+    kill_switch = AsyncMock()
+    kill_switch.check_orders_allowed = AsyncMock(return_value=(False, "daily loss"))
+    kill_switch.is_strategy_tripped = MagicMock(return_value=None)
+    svc, _, _ = _service(kill_switch=kill_switch)
+
+    assert await svc.validate_order(
+        "005930", 70_000, 1, OrderSide.SELL, Exchange.KRX, 0, source=source
+    ) is None
 
 
 @pytest.mark.asyncio
@@ -574,9 +599,11 @@ async def test_daily_cap_blocks_when_accumulated_amount_exceeds_limit():
     r2 = await svc.validate_order("005930", 1_000, 1_000, OrderSide.SELL, Exchange.KRX, 0)
     assert r2 is None
     # 3차: 1 (누적 2,000,001 > 2,000,000 → 차단)
-    r3 = await svc.validate_order("005930", 1, 1, OrderSide.SELL, Exchange.KRX, 0)
+    r3 = await svc.validate_order("005930", 1, 1, OrderSide.BUY, Exchange.KRX, 0)
     assert r3 is not None
     assert r3.data["rule"] == "max_daily_order_amount"
+    # 매도는 한도를 넘어도 차단하지 않는다 (손절/청산 보호)
+    assert await svc.validate_order("005930", 1_000, 1_000, OrderSide.SELL, Exchange.KRX, 0) is None
 
 
 @pytest.mark.asyncio

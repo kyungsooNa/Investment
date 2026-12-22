@@ -56,7 +56,7 @@
 
 ## Kill Switch 발동 시 절차
 
-Kill Switch 가 트립되면 신규 주문은 즉시 차단된다 (`check_orders_allowed() == (False, reason)`). 단, `force_exit_on_close=True` 전략의 마감 청산은 유지된다.
+Kill Switch 가 트립되면 신규 매수와 전략 스캔은 즉시 차단된다 (`check_orders_allowed() == (False, reason)`). 보유 종목의 손절/청산 점검과 매도, `force_exit_on_close=True` 전략의 마감 청산은 유지된다. 시세 오류가 트립 원인이면 잘못된 가격으로 청산될 수 있으므로 해당 전략을 비활성화한다.
 
 1. **사실 확인**
    - `data/kill_switch_state.json` 의 `is_tripped`, `trip_reason`, `trip_timestamp`, `trip_metadata` 확인
@@ -73,7 +73,7 @@ Kill Switch 가 트립되면 신규 주문은 즉시 차단된다 (`check_orders
    - 단순 broker 장애였다면 회복 대기 후 *재개 조건* 충족 여부 확인
    - 데이터 품질 이슈는 원인 해소 (예: 시세 캐시 갱신, 종목 코드 재로드) 후 재시도
 5. **트립 해제**
-   - 운영 콘솔에서 `KillSwitchService.reset_trip()` 호출 (admin runtime 의 디버그 엔드포인트 또는 별도 CLI)
+   - `POST /api/kill-switch/reset` 호출 (`KillSwitchService.manual_reset()`). 손실·연속손실·API 오류 카운터도 0으로 초기화되므로 이후 손실 한도가 새로 시작된다
    - 또는 `data/kill_switch_state.json` 을 `{"is_tripped": false, "consecutive_api_errors": 0, ...}` 로 수정 후 runtime 재기동
    - reconcile alarm 도 함께 트립된 경우 `reset_reconcile_alarm()` 과 `OrderStateMachine.clear_safe_transition_mismatch()` 도 함께 호출 (todo `132` 후속)
 

@@ -1916,17 +1916,19 @@ async def test_handle_place_buy_order_blocked_by_kill_switch(
 
 
 @pytest.mark.asyncio
-async def test_handle_place_sell_order_blocked_by_kill_switch(
+async def test_handle_place_sell_order_allowed_when_kill_switch_tripped(
     handler_with_ks, mock_kill_switch, mock_broker_api_wrapper
 ):
-    """Kill Switch 트립 시 매도 주문이 KILL_SWITCH_BLOCKED 코드로 즉시 차단되는지 테스트."""
+    """Kill Switch 트립 중에도 보유를 줄이는 매도 주문은 제출된다."""
     mock_kill_switch.check_orders_allowed.return_value = (False, "연속 손실 한도 초과")
+    mock_broker_api_wrapper.place_stock_order.return_value = ResCommonResponse(
+        rt_cd=ErrorCode.SUCCESS.value, msg1="주문 성공", data={"ordno": "A0001"}
+    )
 
     result = await handler_with_ks.handle_place_sell_order("005930", 70000, 10)
 
-    assert result.rt_cd == ErrorCode.KILL_SWITCH_BLOCKED.value
-    assert "연속 손실 한도 초과" in result.msg1
-    mock_broker_api_wrapper.place_stock_order.assert_not_awaited()
+    assert result.rt_cd == ErrorCode.SUCCESS.value
+    mock_broker_api_wrapper.place_stock_order.assert_awaited_once()
 
 
 @pytest.mark.asyncio

@@ -110,7 +110,8 @@ class RiskGateService:
 
         is_force_exit_sell = self._is_force_exit_sell(side=side, source=source)
 
-        blocked = await self._check_kill_switch(skip=is_force_exit_sell)
+        # Kill Switch 는 신규 매수만 막는다. 보유를 줄이는 매도(손절/청산)는 허용한다.
+        blocked = await self._check_kill_switch(skip=side == OrderSide.SELL)
         if blocked is not None:
             return blocked
 
@@ -129,7 +130,7 @@ class RiskGateService:
             )
 
         effective_max_pending = self._effective_max_pending_orders()
-        if active_order_count >= effective_max_pending:
+        if side == OrderSide.BUY and active_order_count >= effective_max_pending:
             return self._blocked(
                 "max_pending_orders",
                 "진행 중 주문 수 초과",
@@ -285,7 +286,7 @@ class RiskGateService:
         side: OrderSide,
     ) -> Optional[ResCommonResponse]:
         cap = getattr(self._cfg, "max_daily_order_amount_won", 0) or 0
-        if cap <= 0:
+        if cap <= 0 or side == OrderSide.SELL:
             return None
 
         today = self._today()

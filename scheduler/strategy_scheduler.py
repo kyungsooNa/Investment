@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import time
 import uuid
@@ -109,6 +110,7 @@ class StrategyScheduler:
     # check_exits 도 함께 중단된다 — 당일청산 전략은 FORCE_EXIT(마감 30분 전)가
     # 선행 청산하고, 오버나이트 전략의 청산은 다음 거래일에 수행한다.
     ORDER_CUTOFF_MINUTES_BEFORE_CLOSE = 20
+    FORCE_EXIT_RETRY_INTERVAL_SEC = 30  # 최종 강제청산 실패 종목 재시도 간격 (초)
     STAGGER_INTERVAL_SEC = 60       # 전략 간 실행 시차 (초)
     ORDER_POLL_INTERVAL_SEC = 15    # 활성 주문 체결조회 보정 주기 (초)
     RESTART_ENTRY_WARMUP_MINUTES = 5  # 장중 재시작 후 신규 매수 안정화 시간
@@ -181,6 +183,9 @@ class StrategyScheduler:
         self._last_execution_time: Optional[datetime] = None  # 전략 간 실행 쿨다운용
         self._last_order_poll_time: Optional[datetime] = None
         self._force_exit_progress: Dict[str, float] = {}  # 전략명 → 당일 누적 강제청산 비율(0~1)
+        # 최종 tier 에서 실패한 종목 (전략명 → 코드 집합, None=실행 자체가 실패해 전체 대상)
+        self._force_exit_failed: Dict[str, Optional[set]] = {}
+        self._force_exit_retry_at: Dict[str, datetime] = {}
         self._force_exit_done_date: Optional[str] = None
         self._order_cutoff_logged = False  # 컷오프 스킵 로그 1회화 (매초 반복 방지)
         self._reconciled_dates: set = set()  # 원장 대사 완료된 날짜 (YYYY-MM-DD)
@@ -347,6 +352,17 @@ class StrategyScheduler:
             self._logger.exception(
                 f"[Scheduler] 강제 청산 재시도 예외: code={signal.code}, error={exc}"
             )
+        finally:
+            # 재시도 결과와 무관하게 잔량을 다시 확인한다. 중간 tier 수량만 예약돼 있었거나
+            # 사전 조회가 실패한 경우에도 최종 tier 이후 잔량이 남지 않게 한다.
+            failed = self._force_exit_failed.get(signal.strategy_name, set())
+            if (
+                failed is not None
+                and self._force_exit_progress.get(signal.strategy_name, 0.0) >= 1.0
+            ):
+                self._record_force_exit_failures(
+                    signal.strategy_name, failed | {str(signal.code)}
+                )
 
     @staticmethod
     def _has_broker_unfilled_sell(data, stock_code: str) -> bool:
@@ -478,7 +494,7 @@ class StrategyScheduler:
                     _ks_allowed, _ks_reason = await self._kill_switch.check_strategies_allowed()
                     if not _ks_allowed:
                         self._logger.warning(
-                            f"[Scheduler] Kill Switch 활성 ({_ks_reason}) — 일반 전략 실행 차단 (청산은 유지)"
+                            f"[Scheduler] Kill Switch 활성 ({_ks_reason}) — 신규 매수 차단 (손절/청산은 유지)"
                         )
 
                 # 1. 실행이 필요한 전략들을 수집 (기아 현상 방지를 위해 나중에 우선순위 정렬)
@@ -498,11 +514,10 @@ class StrategyScheduler:
                     force_exit = force_exit_tier is not None
 
                     # 정규 실행: force_exit_on_close 전략은 마감 전 구간에서 새 매수 금지
-                    # kill switch 활성 시 신규 전략 실행 차단
+                    # kill switch 활성 시 신규 스캔은 막고 보유 종목 청산 점검만 수행
                     should_run = (not force_exit
                                   and not (cfg.force_exit_on_close and in_force_exit_window)
-                                  and elapsed >= cfg.interval_minutes * 60
-                                  and _ks_allowed)
+                                  and elapsed >= cfg.interval_minutes * 60)
 
                     if should_run or force_exit:
                         has_holdings = False
@@ -514,6 +529,9 @@ class StrategyScheduler:
                                     f"[Scheduler] {name} 보유 종목 우선순위 확인 실패: {e}",
                                     exc_info=True,
                                 )
+                            # kill switch 중에는 보유 종목의 청산 조건만 확인한다
+                            if not _ks_allowed and not has_holdings:
+                                continue
                         # 지연 시간(초) 계산 - 처음 실행 시(last가 None) 무한대로 처리
                         overdue = elapsed - (cfg.interval_minutes * 60) if last else float('inf')
                         if force_exit:
@@ -544,9 +562,13 @@ class StrategyScheduler:
                             f"강제 청산 tier 실행 (누적 {target_cum:.0%}, 이번 매도 비율 {sell_fraction:.0%})"
                         )
 
+                    run_kwargs = {} if _ks_allowed or force_exit else {"exits_only": True}
+                    failed_codes = None
                     try:
-                        await self._run_strategy(cfg, force_exit_only=force_exit,
-                                                 force_exit_fraction=sell_fraction)
+                        failed_codes = await self._run_strategy(
+                            cfg, force_exit_only=force_exit,
+                            force_exit_fraction=sell_fraction, **run_kwargs,
+                        ) or set()
                     except Exception as e:
                         self._logger.error(f"[Scheduler] {name} 실행 오류: {e}", exc_info=True)
                     finally:
@@ -554,6 +576,10 @@ class StrategyScheduler:
                         # 실행 시간이 긴 전략 이후에도 확실하게 60초의 휴지기 보장
                         if not force_exit:
                             self._last_execution_time = self._tm.get_current_kst_time()
+                        elif sell_fraction >= 1.0:
+                            self._record_force_exit_failures(name, failed_codes)
+
+                await self._retry_failed_force_exits(now)
 
                 await asyncio.sleep(self.LOOP_INTERVAL_SEC)
 
@@ -572,6 +598,8 @@ class StrategyScheduler:
         if self._force_exit_done_date == today:
             return
         self._force_exit_progress.clear()
+        self._force_exit_failed.clear()
+        self._force_exit_retry_at.clear()
         self._force_exit_done_date = today
         self._order_cutoff_logged = False
         # 날짜 키를 포함하는 set 의 과거 항목 purge (장기 구동 시 무한 증가 방지)
@@ -693,9 +721,9 @@ class StrategyScheduler:
 
         # 강제 청산 모드: 전략의 check_exits 로직 무시, 보유 종목(비율) 시장가 매도
         if force_exit_only:
-            await self._force_liquidate_strategy(cfg, sell_fraction=force_exit_fraction)
+            failed_codes = await self._force_liquidate_strategy(cfg, sell_fraction=force_exit_fraction)
             self._pm.log_timer(f"{name}.run_strategy(force_exit)", t_run)
-            return
+            return failed_codes
 
         # 1) 보유 종목 청산 조건 체크
         holdings = self._get_strategy_holdings(cfg)
@@ -707,6 +735,9 @@ class StrategyScheduler:
             if exit_failure_counter is not None:
                 strategy_logger.addHandler(exit_failure_counter)
             t_exit_metric = time.monotonic()
+            # 전략은 매도 신호 생성 시점에 state(고점/부분익절 기록)를 지운다.
+            # 주문이 거절되면 되돌려야 트레일링 스톱이 다음 주기에도 동작한다.
+            state_before_exit = copy.deepcopy(self._get_strategy_position_state(cfg.strategy))
             try:
                 sell_signals = await cfg.strategy.check_exits(holdings)
             finally:
@@ -732,7 +763,8 @@ class StrategyScheduler:
             sell_signals = list(sell_signals or [])
             self._stamp_signals(sell_signals, cfg.strategy)
             if sell_signals:
-                await self._execute_signals_concurrently(sell_signals)
+                failed_signals = await self._execute_signals_concurrently(sell_signals)
+                self._restore_state_after_failed_exits(cfg.strategy, failed_signals, state_before_exit)
                 sells_dispatched = True
 
         # 매도 미발생 사이클은 위 조회 결과를 재사용해 중복 조회/prune 패스를 줄인다.
@@ -1012,8 +1044,12 @@ class StrategyScheduler:
             if not sig.config_hash and config_hash:
                 sig.config_hash = config_hash
 
-    async def _execute_signals_concurrently(self, signals: List[TradeSignal]) -> None:
-        """신호 병렬 실행. 개별 예외가 다른 신호 실행을 막지 않도록 격리하고 ERROR 로그로 남긴다."""
+    async def _execute_signals_concurrently(self, signals: List[TradeSignal]) -> List[TradeSignal]:
+        """신호 병렬 실행 후 접수되지 않은 신호를 반환한다.
+
+        개별 예외가 다른 신호 실행을 막지 않도록 격리하고 ERROR 로그로 남긴다.
+        """
+        failed: List[TradeSignal] = []
         results = await asyncio.gather(
             *[self._execute_signal(sig) for sig in signals],
             return_exceptions=True,
@@ -1025,6 +1061,28 @@ class StrategyScheduler:
                     f"{sig.action} {sig.code} - {result}",
                     exc_info=result,
                 )
+                failed.append(sig)
+            elif result is False:
+                failed.append(sig)
+        return failed
+
+    def _restore_state_after_failed_exits(
+        self,
+        strategy: LiveStrategy,
+        failed_signals: List[TradeSignal],
+        state_before_exit: Dict[str, object],
+    ) -> None:
+        """접수되지 않은 매도의 position_state 를 신호 생성 직전 상태로 되돌린다."""
+        codes = [s.code for s in failed_signals if s.code in state_before_exit]
+        if not codes:
+            return
+        position_state = self._get_strategy_position_state(strategy)
+        for code in codes:
+            position_state[code] = state_before_exit[code]
+        self._persist_strategy_position_state(strategy)
+        self._logger.warning(
+            f"[Scheduler] 매도 미접수 position_state 복원: strategy={strategy.name}, codes={codes}"
+        )
 
     # ── 시그널 실행 ──
 
@@ -1040,10 +1098,11 @@ class StrategyScheduler:
         details = getattr(decision, "details", {}) or {}
         return _LiveExpansionGateDecision(allowed, reason, details)
 
-    async def _execute_signal(self, signal: TradeSignal):
+    async def _execute_signal(self, signal: TradeSignal) -> Optional[bool]:
+        """신호를 실행한다. False 는 주문이 접수되지 않았음을 뜻한다."""
         tid = get_trace_id() or new_trace_id(signal.strategy_name)
         with trace_scope(tid):
-            await self._execute_signal_inner(signal, tid)
+            return await self._execute_signal_inner(signal, tid)
 
     def _log_signal_to_order_latency(self, signal: TradeSignal, tid: str) -> None:
         """P2 2-2 후속: signal-to-order latency log 발행.
@@ -1164,6 +1223,7 @@ class StrategyScheduler:
         api_success = True
         order_error_msg = ""
         order_deferred = False
+        retry_scheduled = False
         resp = None
         estimated_return_rate = None
 
@@ -1337,6 +1397,7 @@ class StrategyScheduler:
                         # 서킷브레이커 자체는 주문 API에 요청을 보내지 않은 로컬 차단이다.
                         # 예약 작업이 해제 후 잔고/미체결을 확인하고 안전하게 재시도한다.
                         order_deferred = True
+                        retry_scheduled = True
                         self._logger.warning(
                             f"[Scheduler] 강제 청산 주문 보류(서킷브레이커 재시도 예정): "
                             f"{signal.code} - {msg}"
@@ -1458,6 +1519,8 @@ class StrategyScheduler:
                     "trace_id": tid,
                 })
 
+        return api_success or retry_scheduled
+
     @staticmethod
     def _strategy_notification_payload(
         signal: TradeSignal,
@@ -1569,16 +1632,72 @@ class StrategyScheduler:
                 )
             return
 
-    async def _force_liquidate_strategy(self, cfg: StrategySchedulerConfig, sell_fraction: float = 1.0):
+    def _record_force_exit_failures(self, name: str, failed_codes: Optional[set]) -> None:
+        """최종 강제청산에서 팔지 못한 종목을 재시도 대상으로 등록한다 (None=전체)."""
+        if failed_codes is not None and not failed_codes:
+            self._force_exit_failed.pop(name, None)
+            self._force_exit_retry_at.pop(name, None)
+            return
+        self._force_exit_failed[name] = failed_codes
+        self._force_exit_retry_at[name] = self._tm.get_current_kst_time() + timedelta(
+            seconds=self.FORCE_EXIT_RETRY_INTERVAL_SEC
+        )
+
+    async def _retry_failed_force_exits(self, now: datetime) -> None:
+        """최종 강제청산 실패 종목을 주문 컷오프 전까지 주기적으로 재시도한다.
+
+        응답 유실로 이미 접수된 주문을 중복 제출하지 않도록, 미체결 매도와 실제 잔고를
+        모두 확인한 경우에만 주문한다. 확인에 실패하면 다음 간격에 다시 시도한다.
+        """
+        for cfg in self._strategies:
+            name = cfg.strategy.name
+            if not cfg.enabled or name not in self._force_exit_failed:
+                continue
+            if now < self._force_exit_retry_at[name]:
+                continue
+
+            targets = self._force_exit_failed[name]
+            remaining = targets
+            try:
+                broker = self._oes.broker_api_wrapper
+                unfilled = await broker.inquire_unfilled_orders()
+                positions = await self._get_broker_position_map_for_force_exit()
+                if not unfilled or unfilled.rt_cd != ErrorCode.SUCCESS.value or positions is None:
+                    self._logger.warning(
+                        f"[Scheduler] {name} 강제 청산 재시도 보류(미체결/잔고 확인 실패): {targets}"
+                    )
+                else:
+                    codes = set(positions) if targets is None else targets
+                    pending = {c for c in codes if self._has_broker_unfilled_sell(unfilled.data, c)}
+                    self._logger.warning(
+                        f"[Scheduler] {name} 강제 청산 재시도: 대상={sorted(codes - pending)}, "
+                        f"미체결 대기={sorted(pending)}"
+                    )
+                    failed = await self._force_liquidate_strategy(cfg, only_codes=codes - pending)
+                    remaining = pending | failed
+            except Exception as e:
+                self._logger.error(f"[Scheduler] {name} 강제 청산 재시도 오류: {e}", exc_info=True)
+            self._record_force_exit_failures(name, remaining)
+
+    async def _force_liquidate_strategy(
+        self,
+        cfg: StrategySchedulerConfig,
+        sell_fraction: float = 1.0,
+        only_codes: Optional[set] = None,
+    ) -> set:
         """전략 중지/마감 강제 청산 (force_exit_on_close=True).
 
         sell_fraction<1.0 이면 보유별 floor(qty*fraction) 만 매도(tiered force-exit 중간 단계).
         sell_fraction>=1.0(기본) 이면 보유 전량 매도.
+        only_codes 가 있으면 해당 종목만 매도한다. 매도 주문이 접수되지 않은 코드를 반환한다.
         """
+        failed: set = set()
         name = cfg.strategy.name
         holdings = await self._get_force_liquidation_holdings(cfg)
+        if only_codes is not None:
+            holdings = [h for h in holdings if str(h.get("code", "")).strip() in only_codes]
         if not holdings:
-            return
+            return failed
 
         self._logger.info(f"[Scheduler] {name} 종료로 인한 강제 청산 실행 (보유 {len(holdings)}건)")
 
@@ -1611,7 +1730,18 @@ class StrategyScheduler:
                 qty=sell_qty,
                 reason=reason,
             )
-            await self._execute_signal(signal)
+            try:
+                accepted = await self._execute_signal(signal)
+            except Exception as e:
+                # 한 종목의 예외가 나머지 종목의 청산을 막지 않게 한다
+                self._logger.error(
+                    f"[Scheduler] {name} 강제 청산 예외: code={code}, error={e}", exc_info=True
+                )
+                accepted = False
+            if accepted is False:
+                failed.add(str(code).strip())
+
+        return failed
 
     async def _get_force_liquidation_holdings(self, cfg: StrategySchedulerConfig) -> List[dict]:
         """강제청산 대상 보유 목록.
@@ -2442,9 +2572,11 @@ class StrategyScheduler:
                                     f"[Scheduler] {cfg.strategy.name}: 재시작 복원 중 "
                                     "마감 전 강제 청산 구간 진입 — 전량 시장가 청산"
                                 )
-                                await self._run_strategy(
+                                failed_codes = await self._run_strategy(
                                     cfg, force_exit_only=True, force_exit_fraction=1.0
                                 )
+                                if failed_codes:
+                                    self._record_force_exit_failures(cfg.strategy.name, failed_codes)
                             else:
                                 await self._run_strategy(cfg, exits_only=True)
 

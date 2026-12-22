@@ -212,6 +212,28 @@ async def test_submit_blocks_on_data_quality_failure(
     broker.place_stock_order.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason, submitted", [("stale_price", True), ("invalid_tick", False)])
+async def test_data_quality_allows_sell_only_for_stale_price(
+    broker, fsm, reporter, submitter, fill_reconciliation, reason, submitted
+):
+    """오래된 시세는 매도를 막지 않지만, 가격 이상(오입력 가능)은 계속 막는다."""
+    quality = MagicMock(ok=False, reason=reason, severity="error", latency_sec=90.0, metadata={})
+    quality.to_dict.return_value = {"reason": reason}
+    data_quality = MagicMock(validate_order_reference=AsyncMock(return_value=quality))
+    coord = _make_coordinator(broker=broker, fsm=fsm, reporter=reporter,
+                              submitter=submitter, fill_reconciliation=fill_reconciliation,
+                              data_quality=data_quality)
+
+    result = await coord.submit(
+        stock_code="005930", price=70000, qty=10,
+        exchange=Exchange.KRX, side=OrderSide.SELL,
+        source="strategy:test", finalize_immediately=False,
+    )
+
+    assert (result.rt_cd == ErrorCode.SUCCESS.value) is submitted
+
+
 # ── order policy block + price adjustment ──────────────────────────────
 
 @pytest.mark.asyncio

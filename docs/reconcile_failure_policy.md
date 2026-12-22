@@ -37,15 +37,14 @@
   이 호출은 `KillSwitchService._consecutive_api_errors` 를 +1한다.
 
 - 성공 시 카운터 초기화:
-  - reconcile이 성공하면 `KillSwitchService.record_api_success()` 를 호출해 카운터를 0으로 리셋한다.
-  - **현재 구현**: 성공 시 `record_api_success` 는 자동 호출되지 않는다. 추후 호출 시점 추가를 고려할 수 있다.
+  - 주문 API 성공 시 `KillSwitchService.record_api_success()` 가 카운터를 0으로 리셋한다. reconcile 성공은 리셋하지 않는다.
 
 - 임계치: `KillSwitchConfig.max_consecutive_api_errors` (설정 파일에서 관리)
 
 ### 트립 해제
 
-- KillSwitch trip 상태에서 주문은 `check_orders_allowed()` 가 `(False, reason)` 을 반환한다.
-- 수동 해제: 관리자가 `KillSwitchService.reset_trip()` 을 호출하거나, 재시작 시 `kill_switch_state.json` 의 `is_tripped` 를 `false` 로 수정한다.
+- KillSwitch trip 상태에서 `check_orders_allowed()` 는 `(False, reason)` 을 반환하고 신규 매수가 차단된다. 보유 종목의 손절/청산 매도는 허용된다.
+- 수동 해제: 관리자가 `/api/kill-switch/reset`(`KillSwitchService.manual_reset()`)을 호출하거나, 재시작 시 `kill_switch_state.json` 의 `is_tripped` 를 `false` 로 수정한다.
 
 ---
 
@@ -66,8 +65,7 @@
    # data/kill_switch_state.json 편집
    { "is_tripped": false, "consecutive_api_errors": 0, ... }
    ```
-   또는 관리자 API가 있다면 `/api/kill-switch/reset` 엔드포인트 호출
-4. 서비스 재시작 없이 runtime reset: `KillSwitchService.reset_trip()` 직접 호출 (관리 콘솔 또는 debug endpoint)
+4. 서비스 재시작 없이 해제: `POST /api/kill-switch/reset`. 손실·연속손실·API 오류 카운터도 0으로 초기화된다.
 
 ---
 

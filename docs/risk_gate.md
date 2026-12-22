@@ -42,15 +42,19 @@ ResCommonResponse(
 
 | Rule | Scope | Block Condition |
 | --- | --- | --- |
-| `kill_switch_active` | account | Kill switch가 주문 불가 상태를 반환 |
-| `kill_switch_check_failed` | account | Kill switch 상태 확인 실패 |
+| `kill_switch_active` | account | Kill switch가 주문 불가 상태를 반환 (BUY만) |
+| `kill_switch_check_failed` | account | Kill switch 상태 확인 실패 (BUY만) |
 | `buy_non_positive_price` | order | BUY 주문 가격이 0 이하 |
-| `max_pending_orders` | account | 진행 중 주문 수가 설정 한도 이상 |
+| `max_pending_orders` | account | 진행 중 주문 수가 설정 한도 이상 (BUY만) |
 | `max_order_amount` | order | 주문 금액이 단일 주문 한도 초과 |
 | `duplicate_strategy_position` | strategy+stock | 같은 전략이 같은 종목을 이미 HOLD |
 | `strategy_loss_limit` | strategy | 전략 최근 수익률이 손실 한도 이하 |
 | `strategy_exposure_limit` | strategy | 전략 보유금액+신규주문금액이 전략 자본 한도 초과 |
 | `max_total_exposure` | account | 계좌 전체 노출이 총자산 대비 한도 초과 |
+
+계좌 Kill Switch, 진행 중 주문 수, 1일 누적 금액 한도는 신규 매수만 막는다. 보유를 줄이는 매도는
+허용한다(매도 금액은 1일 누적에는 계속 합산된다). 전략별 Kill Switch 자동 트립도 `block_side="buy"`로
+기록되어 보유 청산을 막지 않으며, 운영자가 `block_side="all"`로 트립한 전략만 매도까지 차단된다.
 
 ## Duplicate Entry Policy
 

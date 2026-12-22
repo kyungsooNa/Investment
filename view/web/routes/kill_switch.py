@@ -25,7 +25,7 @@ async def get_kill_switch_status(request: Request):
 
 @router.post("/kill-switch/trip")
 async def trip_kill_switch(req: TripRequest, request: Request):
-    """Kill Switch 수동 트립. 모든 주문·전략이 즉시 차단됩니다."""
+    """Kill Switch 수동 트립. 신규 매수와 전략 스캔이 즉시 차단됩니다(보유 청산은 유지)."""
     operator = get_authenticated_operator(request)
     ctx = _get_ctx()
     if not ctx.kill_switch_service:

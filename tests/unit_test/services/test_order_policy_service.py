@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
 
@@ -1164,3 +1165,119 @@ def test_order_policy_real_mode_blocks_market_buy():
     assert paper_decision is None
     assert real_decision is not None
     assert real_decision.rule == "market_buy_disabled"
+
+
+# ── 매도(청산)는 유동성/조회 실패로 차단하지 않는다 ─────────────────────
+
+
+async def _validate(svc, side, price=0, qty=10):
+    return await svc.validate_order(
+        stock_code="005930", price=price, qty=qty, side=side, exchange=Exchange.KRX,
+    )
+
+
+def _flow_provider(*, age=5.0, error=None):
+    provider = MagicMock()
+    provider.get_snapshot = AsyncMock(
+        side_effect=error,
+        return_value=ExecutionFlowSnapshot(
+            code="005930", measured_at=datetime.now(), source="test",
+            recent_trade_count=5, last_trade_age_sec=age,
+        ),
+    )
+    return provider
+
+
+def _quote_provider(resp):
+    provider = MagicMock()
+    provider.get_asking_price = AsyncMock(return_value=resp)
+    return provider
+
+
+_QUOTE_FAIL = ResCommonResponse(rt_cd=ErrorCode.API_ERROR.value, msg1="fail", data=None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("price", [0, 70_000])
+@pytest.mark.parametrize(
+    "rule, kwargs",
+    [
+        ("trade_flow_stale", {"trade_flow_provider": _flow_provider(age=90.0)}),
+        ("trade_flow_unavailable", {"trade_flow_provider": _flow_provider(error=RuntimeError("timeout"))}),
+        ("spread_too_wide", {"quote_provider": _quote_provider(_quote(ask=72_000))}),
+        ("empty_order_book", {"quote_provider": _quote_provider(_quote(bid=0))}),
+        ("trading_value_too_low", {"quote_provider": _quote_provider(_quote(trading_value=1))}),
+        ("top_of_book_qty_short", {"quote_provider": _quote_provider(_quote(bid_qty=1))}),
+        ("quote_unavailable", {"quote_provider": _quote_provider(_QUOTE_FAIL)}),
+    ],
+)
+async def test_liquidity_checks_warn_but_do_not_block_sell(price, rule, kwargs):
+    kwargs = {"quote_provider": _quote_provider(_quote(ask_qty=1 if rule == "top_of_book_qty_short" else 100)), **kwargs}
+    if rule == "top_of_book_qty_short":
+        kwargs["quote_provider"] = _quote_provider(_quote(ask_qty=1, bid_qty=1))
+    logger = MagicMock()
+    config = OrderPolicyConfig(min_trading_value_won=100_000_000)
+    svc = _service(config=config, logger=logger, **kwargs)
+
+    sell = await _validate(svc, OrderSide.SELL, price)
+    assert sell.allowed is True
+    assert sell.adjusted_price == price
+    assert any(rule in str(c) and "SELL_ALLOWED" in str(c) for c in logger.warning.call_args_list)
+
+    buy = await _validate(svc, OrderSide.BUY, price)
+    assert buy.blocked is True
+    assert buy.rule == rule
+
+
+@pytest.mark.asyncio
+async def test_sell_keeps_tick_adjustment_when_order_book_check_fails():
+    svc = _service(quote_provider=_quote_provider(_QUOTE_FAIL))
+
+    decision = await _validate(svc, OrderSide.SELL, 70_051)
+
+    assert decision.allowed is True
+    assert decision.adjusted_price == 70_000
+
+
+@pytest.mark.asyncio
+async def test_security_status_lookup_failure_does_not_block_sell():
+    provider = MagicMock()
+    provider.get_current_price = AsyncMock(return_value=_QUOTE_FAIL)
+    svc = _service(quote_provider=_quote_provider(_quote()), security_info_provider=provider)
+
+    assert (await _validate(svc, OrderSide.SELL)).allowed is True
+    assert (await _validate(svc, OrderSide.BUY)).rule == "security_status_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_limit_order_quote_failure_fail_open_keeps_limit_price():
+    """fail-open 시 지정가가 0(시장가)으로 바뀌면 안 된다."""
+    svc = _service(
+        config=OrderPolicyConfig(quote_fail_policy="allow"),
+        quote_provider=_quote_provider(_QUOTE_FAIL),
+    )
+
+    decision = await _validate(svc, OrderSide.BUY, 70_000)
+
+    assert decision.allowed is True
+    assert decision.adjusted_price == 70_000
+
+
+@pytest.mark.asyncio
+async def test_slow_lookups_do_not_delay_sell(monkeypatch):
+    """시세 서버가 응답하지 않아도 매도는 조회 상한 시간 뒤 제출된다."""
+    monkeypatch.setattr(OrderPolicyService, "SELL_CHECK_TIMEOUT_SEC", 0.01, raising=False)
+
+    async def _hang(*_args, **_kwargs):
+        await asyncio.Event().wait()
+
+    svc = _service(
+        quote_provider=MagicMock(get_asking_price=_hang),
+        security_info_provider=MagicMock(get_current_price=_hang),
+        trade_flow_provider=MagicMock(get_snapshot=_hang),
+    )
+
+    decision = await asyncio.wait_for(_validate(svc, OrderSide.SELL, 70_000), timeout=2)
+
+    assert decision.allowed is True
+    assert decision.adjusted_price == 70_000
