@@ -131,17 +131,12 @@ async def test_prepare_session_is_idempotent_for_same_date():
 
 
 @pytest.mark.asyncio
-async def test_prepare_session_requests_strategy_specific_rotating_candidates():
+async def test_prepare_session_requests_ranked_pool_before_adx_filter():
     s = _svc()
 
     await s.service.prepare_session(TRADE_DATE)
 
-    assert s.candidate_service.get_candidates.await_args.kwargs == {
-        "top_n": s.service._top_n,
-        "selection_key": s.service.STRATEGY_NAME,
-        "selection_date": TRADE_DATE,
-        "selection_pool_size": s.service._top_n * 2,
-    }
+    assert s.candidate_service.get_candidates.await_args.kwargs == {"top_n": 0}
 
 
 # ── 진입 ─────────────────────────────────────────────────────────────────

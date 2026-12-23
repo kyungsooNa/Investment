@@ -11,14 +11,20 @@ import asyncio
 import hashlib
 import logging
 import time
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from common.overseas_types import OverseasExchange
-from common.types import ErrorCode
+from common.types import ErrorCode, ResCommonResponse
 
 
 class OverseasIntradayOhlcvCache:
-    """Share successful daily bars across strategies in one polling pass."""
+    """장중 한 폴링 패스에서 유동성 평가와 전략별 일봉을 공유한다."""
+
+    # KIS 일봉 한 페이지는 100봉이다. RSI2(210)·Stage2(260)는 동일한
+    # 장기 이력을 공유하고, 최초 유동성 평가의 페이지는 다시 조회하지 않는다.
+    SHORT_HISTORY = 100
+    LONG_HISTORY = 260
 
     def __init__(self, stock_query_service):
         self._source = stock_query_service
@@ -28,16 +34,44 @@ class OverseasIntradayOhlcvCache:
         self._responses.clear()
 
     async def get_recent_daily_ohlcv(self, code, *, limit, exchange):
-        key = (str(code).upper(), int(limit), getattr(exchange, "value", exchange))
-        if key in self._responses:
-            return self._responses[key]
-        response = await self._source.get_recent_daily_ohlcv(
-            code, limit=limit, exchange=exchange,
-        )
-        if (response is not None and getattr(response, "rt_cd", None) == ErrorCode.SUCCESS.value
-                and getattr(response, "data", None)):
-            self._responses[key] = response
+        key = (str(code).upper(), getattr(exchange, "value", exchange))
+        cached = self._responses.get(key)
+        if cached and cached[0] >= limit:
+            return self._slice(cached[1], limit)
+
+        fetch_limit = self.SHORT_HISTORY if limit <= self.SHORT_HISTORY else max(limit, self.LONG_HISTORY)
+        if cached and len(cached[1].data) >= cached[0]:
+            recent = cached[1]
+            oldest = datetime.strptime(recent.data[0]["date"], "%Y%m%d")
+            response = await self._source.get_recent_daily_ohlcv(
+                code, limit=fetch_limit - len(recent.data), exchange=exchange,
+                end_date=(oldest - timedelta(days=1)).strftime("%Y%m%d"),
+            )
+            if not self._is_success(response):
+                return self._slice(recent, limit)
+            rows = {row["date"]: row for row in [*response.data, *recent.data]}
+            response = ResCommonResponse(rt_cd=ErrorCode.SUCCESS.value, msg1="OK", data=sorted(
+                rows.values(), key=lambda row: row["date"],
+            ))
+        else:
+            response = await self._source.get_recent_daily_ohlcv(code, limit=fetch_limit, exchange=exchange)
+
+        if self._is_success(response):
+            self._responses[key] = (fetch_limit, response)
+            return self._slice(response, limit)
         return response
+
+    @staticmethod
+    def _is_success(response) -> bool:
+        return (response is not None and getattr(response, "rt_cd", None) == ErrorCode.SUCCESS.value
+                and bool(getattr(response, "data", None)))
+
+    @staticmethod
+    def _slice(response, limit):
+        if not limit or len(response.data) <= limit:
+            return response
+        return ResCommonResponse(rt_cd=response.rt_cd, msg1=getattr(response, "msg1", "OK"),
+                                 data=response.data[-limit:])
 
 
 class OverseasCandidateService:

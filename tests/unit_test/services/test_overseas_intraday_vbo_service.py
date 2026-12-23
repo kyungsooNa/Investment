@@ -136,17 +136,26 @@ async def test_prepare_session_is_idempotent_for_same_date():
 
 
 @pytest.mark.asyncio
-async def test_prepare_session_requests_strategy_specific_rotating_candidates():
+async def test_prepare_session_requests_full_liquidity_ranked_pool():
     s = _svc()
 
     await s.service.prepare_session("20260512", exchange=OverseasExchange.NASD)
 
-    assert s.candidate_service.get_candidates.await_args.kwargs == {
-        "top_n": s.service._top_n,
-        "selection_key": s.service.STRATEGY_NAME,
-        "selection_date": "20260512",
-        "selection_pool_size": s.service._top_n * 2,
-    }
+    assert s.candidate_service.get_candidates.await_args.kwargs == {"top_n": 0}
+
+
+async def test_prepare_session_fills_cap_with_next_eligible_ranked_candidates():
+    s = _svc(top_n=2)
+    s.candidate_service.get_candidates.return_value = [
+        {"code": code, "name": code, "avg_trading_value": value}
+        for code, value in [("A", 400), ("B", 300), ("C", 200), ("D", 100)]
+    ]
+    valid = [_bar("20260511", 100, 110, 100, 105), _bar("20260512", 100, 110, 100, 105)]
+    s.sqs.get_recent_daily_ohlcv.side_effect = lambda code, **kw: _ok(valid if code != "A" else valid[:1])
+
+    assert await s.service.prepare_session("20260512") == 2
+    assert s.service.watch_codes() == ["B", "C"]
+    assert [call.args[0] for call in s.sqs.get_recent_daily_ohlcv.await_args_list] == ["A", "B", "C"]
 
 
 # ── 진입 ─────────────────────────────────────────────────────────────────
