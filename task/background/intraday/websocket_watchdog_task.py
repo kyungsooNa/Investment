@@ -13,6 +13,7 @@ from typing import Dict, List, Optional, TYPE_CHECKING
 from interfaces.schedulable_task import SchedulableTask, TaskPriority, TaskState
 from core.performance_profiler import PerformanceProfiler
 from services.notification_service import NotificationService
+from services.subscription_policy import calculate_manual_pt_restore_limit
 from common.operator_alert_types import AlertSource
 
 if TYPE_CHECKING:
@@ -181,14 +182,15 @@ class WebSocketWatchdogTask(SchedulableTask):
                     if self._streaming_stock_repo else []
                 raw_price_codes = sorted(self._streaming_stock_repo.get_desired(StreamingType.UNIFIED_PRICE)) \
                     if self._streaming_stock_repo else []
-                paused_getter = getattr(self._streaming_stock_repo, "get_capture_paused_manual_pt", None)
-                paused_manual_pt = paused_getter() if callable(paused_getter) else set()
-                if not isinstance(paused_manual_pt, set):
-                    paused_manual_pt = set()
+                sources = self._streaming_stock_repo.get_pt_subscription_sources() if self._streaming_stock_repo else {}
+                recoverable_manual = set()
+                if isinstance(sources, dict):
+                    manual_codes = [code for code in pt_codes if sources.get(code) == "manual"]
+                    recoverable_manual = set(manual_codes[:self._calculate_pt_restore_limit()])
                 monitored_pt_codes = [
                     code for code in pt_codes
                     if code not in self._capacity_pending_pt_codes
-                    and code not in paused_manual_pt
+                    or code in recoverable_manual
                 ]
                 price_codes = sorted(set(raw_price_codes) | set(monitored_pt_codes))
                 active_price_codes = set(self._streaming_stock_repo.get_active(StreamingType.UNIFIED_PRICE)) \
@@ -526,7 +528,7 @@ class WebSocketWatchdogTask(SchedulableTask):
         }
 
     def _calculate_pt_restore_limit(self) -> int:
-        """PRICE 요청 슬롯을 먼저 남긴 뒤 복원 가능한 PT 종목 수를 계산한다."""
+        """핵심 PRICE 및 시스템 채널을 남긴 뒤 수동 PT에 우선 슬롯을 배정한다."""
         if self._price_subscription_service is None:
             return self.PT_RESTORE_MAX_CODES
 
@@ -534,27 +536,13 @@ class WebSocketWatchdogTask(SchedulableTask):
         if not isinstance(max_slots, int):
             max_slots = 40
 
-        requested_price_codes = 0
         refs = getattr(self._price_subscription_service, "_refs", {})
-        if isinstance(refs, dict):
-            for requests in refs.values():
-                if not isinstance(requests, dict):
-                    requested_price_codes += 1
-                    continue
-                if any(
-                    isinstance(request, dict)
-                    and getattr(request.get("type"), "value", request.get("type"))
-                    == "unified_price"
-                    for request in requests.values()
-                ):
-                    requested_price_codes += 1
-
-        price_slots = max(self.MIN_PRICE_RESERVED_SLOTS, requested_price_codes)
-        available_for_pt = max(
-            0,
-            max_slots - self.ORDER_NOTICE_RESERVED_SLOTS - price_slots,
+        ledger = self._price_subscription_service._get_broker_ledger()
+        return calculate_manual_pt_restore_limit(
+            refs, max_slots, ledger,
+            min_price_slots=self.MIN_PRICE_RESERVED_SLOTS,
+            max_codes=self.PT_RESTORE_MAX_CODES,
         )
-        return min(self.PT_RESTORE_MAX_CODES, available_for_pt)
 
     async def _restore_all_subscriptions(self, reset_connection: bool = True) -> None:
         """
@@ -592,17 +580,13 @@ class WebSocketWatchdogTask(SchedulableTask):
             all_pt_codes,
             key=lambda code: (source_rank.get(sources.get(code), 2), code),
         )
-        paused_getter = getattr(self._streaming_stock_repo, "get_capture_paused_manual_pt", None)
-        paused_manual_pt = paused_getter() if callable(paused_getter) else set()
-        if not isinstance(paused_manual_pt, set):
-            paused_manual_pt = set()
         pt_restore_limit = self._calculate_pt_restore_limit()
         if isinstance(sources, dict) and sources:
             # program 구독은 ProgramCaptureSubscriptionTask가 정책을 통해 다시 동기화한다.
             # 여기서 직접 복원하면 외부 예약 슬롯과 정책 슬롯이 이중 계산된다.
             directly_restorable = [
                 code for code in ordered_pt_codes
-                if sources.get(code) == "manual" and code not in paused_manual_pt
+                if sources.get(code) == "manual"
             ]
             deferred_by_source = [
                 code for code in ordered_pt_codes
@@ -668,6 +652,13 @@ class WebSocketWatchdogTask(SchedulableTask):
                     self._streaming_logger.log_pt_restore_connect_failed(f"all({len(pt_codes)})")
                 pt_failed = list(pt_codes)
             else:
+                if self._price_subscription_service:
+                    ledger = self._price_subscription_service._get_broker_ledger()
+                    if isinstance(ledger, dict):
+                        missing = set(pt_codes) - ledger["program_trading_codes"]
+                        if ledger["total"] + len(missing) > self._price_subscription_service.MAX_WS_SLOTS:
+                            # 살아있는 소켓이나 기존 등록을 복구한 소켓에서 수동 PT용 여유를 먼저 확보한다.
+                            await self._price_subscription_service._rebalance()
                 for code in pt_codes:
                     try:
                         pt_ok = await self._streaming_service.subscribe_program_trading(code)
@@ -809,11 +800,7 @@ class WebSocketWatchdogTask(SchedulableTask):
         """재연결 후 desired 구독 대비 active 복원 개수를 계산한다."""
         from repositories.streaming_stock_repo import StreamingType
 
-        paused_getter = getattr(self._streaming_stock_repo, "get_capture_paused_manual_pt", None)
-        paused_manual_pt = paused_getter() if callable(paused_getter) else set()
-        if not isinstance(paused_manual_pt, set):
-            paused_manual_pt = set()
-        desired_pt_codes = set(pt_codes) - self._capacity_pending_pt_codes - paused_manual_pt
+        desired_pt_codes = set(pt_codes) - self._capacity_pending_pt_codes
         active_pt_codes = set()
         if self._streaming_stock_repo:
             active_pt_codes = set(self._streaming_stock_repo.get_active(StreamingType.PROGRAM_TRADING))

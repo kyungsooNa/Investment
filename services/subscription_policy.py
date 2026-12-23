@@ -41,6 +41,30 @@ class SubscriptionPriority(IntEnum):
     LOW = 3       # UI page view
 
 
+def calculate_manual_pt_restore_limit(
+    refs: dict, max_slots: int, ledger: Optional[dict],
+    *, min_price_slots: int = 10, max_codes: int = 30,
+) -> int:
+    """HIGH/CRITICAL 가격 구독과 시스템 채널의 자리를 확보한 뒤 수동 PT를 배정한다."""
+    protected_prices = sum(
+        not isinstance(requests, dict) or any(
+            isinstance(request, dict)
+            and getattr(request.get("type"), "value", request.get("type")) == "unified_price"
+            and request.get("priority", SubscriptionPriority.HIGH) <= SubscriptionPriority.HIGH
+            for request in requests.values()
+        )
+        for requests in refs.values()
+    ) if isinstance(refs, dict) else 0
+    other_slots = max(1, _other_registered_slots(ledger))
+    return min(max_codes, max(0, max_slots - other_slots - max(min_price_slots, protected_prices)))
+
+
+def _other_registered_slots(ledger: Optional[dict]) -> int:
+    if not isinstance(ledger, dict):
+        return 0
+    return max(0, ledger["total"] - len(ledger["price_codes"]) - len(ledger["program_trading_codes"]))
+
+
 class SubscriptionPolicy:
     """
     우선순위 기반 실시간 현재가 구독 관리 서비스.
@@ -145,6 +169,7 @@ class SubscriptionPolicy:
                 self._streaming_stock_repo
                 and removed_stream_type is not None
                 and not self._has_stream_type_ref(code, removed_stream_type)
+                and not (removed_stream_type == StreamingType.PROGRAM_TRADING and code in self._get_desired_manual_pt_codes())
             ):
                 await self._streaming_stock_repo.unmark_desired(code, removed_stream_type)
         await self._rebalance()
@@ -162,6 +187,7 @@ class SubscriptionPolicy:
                 self._streaming_stock_repo
                 and removed_stream_type is not None
                 and not self._has_stream_type_ref(code, removed_stream_type)
+                and not (removed_stream_type == StreamingType.PROGRAM_TRADING and code in self._get_desired_manual_pt_codes())
             ):
                 await self._streaming_stock_repo.unmark_desired(code, removed_stream_type)
         await self._rebalance()
@@ -251,10 +277,11 @@ class SubscriptionPolicy:
             }
 
         if self._streaming_stock_repo:
+            manual_codes = self._get_desired_manual_pt_codes() if stream_type == StreamingType.PROGRAM_TRADING else set()
             for code in removed_codes:
-                if not self._has_stream_type_ref(code, stream_type):
+                if code not in manual_codes and not self._has_stream_type_ref(code, stream_type):
                     await self._streaming_stock_repo.unmark_desired(code, stream_type)
-            for code in added_codes:
+            for code in added_codes - manual_codes:
                 await self._streaming_stock_repo.mark_desired(
                     code,
                     stream_type,
@@ -328,7 +355,11 @@ class SubscriptionPolicy:
             for code in registered_pt
         )
         free_slots = max(0, self.MAX_WS_SLOTS - used_slots)
-        return min(self.MAX_WS_SLOTS, free_slots + replaceable)
+        reserved_manual = self._get_reserved_manual_pt_slots(ledger)
+        pending_manual = max(0, reserved_manual - len(manual_pt_codes))
+        if ledger is None:
+            pending_manual = max(0, reserved_manual + 1 - self._external_reserved_slots) if reserved_manual else 0
+        return min(self.MAX_WS_SLOTS, max(0, free_slots + replaceable - pending_manual))
 
     # ── Internal rebalance logic ────────────────────────────────────
 
@@ -339,7 +370,7 @@ class SubscriptionPolicy:
             if isinstance(request, dict)
         )
 
-    async def _rebalance(self) -> None:
+    async def _rebalance(self, *, additional_manual_pt_code: Optional[str] = None) -> None:
         """
         요청된 구독 목록을 우선순위로 정렬하여 MAX_WS_SLOTS 한도 내에서 최적 분배.
         변경이 필요한 종목만 구독/해지 처리하며, 변동 사항을 로깅함.
@@ -354,22 +385,22 @@ class SubscriptionPolicy:
         desired_pt: Set[str] = set()
 
         ledger = self._get_broker_ledger()
+        manual_codes = self._get_desired_manual_pt_codes()
+        reserved_manual = self._get_reserved_manual_pt_slots(ledger, additional_manual_pt_code)
         if ledger is None:
-            reserved = self._external_reserved_slots
+            reserved = max(self._external_reserved_slots, reserved_manual + 1 if reserved_manual else 0)
         else:
             # 정책이 소유하지 않는 등록(장운영정보/체결통보 등)도 KIS 한도를 소비한다.
-            manual_pt_codes = self._get_manual_pt_codes(ledger["program_trading_codes"])
-            reserved = max(
-                0,
-                ledger["total"] - len(ledger["price_codes"]) - len(ledger["program_trading_codes"]),
-            ) + len(manual_pt_codes)
+            reserved = max(1 if reserved_manual else 0, _other_registered_slots(ledger)) + reserved_manual
         available_slots = max(0, self.MAX_WS_SLOTS - reserved)
 
         # 2. 슬롯 할당 (Greedy)
         for code in ranked_codes:
             requests = self._refs[code].values()
-            is_pt = any(req["type"] == StreamingType.PROGRAM_TRADING for req in requests)
+            is_pt = code not in manual_codes and any(req["type"] == StreamingType.PROGRAM_TRADING for req in requests)
             is_price = any(req["type"] == StreamingType.UNIFIED_PRICE for req in requests)
+            if not is_pt and not is_price:
+                continue
 
             allocated = False
             if is_pt and available_slots >= 1:
@@ -389,6 +420,7 @@ class SubscriptionPolicy:
         registered_price = ledger["price_codes"] if ledger else set()
         registered_pt = ledger["program_trading_codes"] if ledger else set()
         registered_pt_policy_owned = registered_pt - self._get_manual_pt_codes(registered_pt)
+        self._active_codes_pt.difference_update(manual_codes)
 
         to_unsubscribe_price = (self._active_codes_price | registered_price) - desired_price
         to_subscribe_price = desired_price - self._active_codes_price
@@ -416,8 +448,8 @@ class SubscriptionPolicy:
         # 5. [기존 로직 복원] 한도 초과(Dropped) 경고 로그
         total_requested = sum(
             int(any(req["type"] == StreamingType.UNIFIED_PRICE for req in cats.values()))
-            + int(any(req["type"] == StreamingType.PROGRAM_TRADING for req in cats.values()))
-            for cats in self._refs.values()
+            + int(code not in manual_codes and any(req["type"] == StreamingType.PROGRAM_TRADING for req in cats.values()))
+            for code, cats in self._refs.items()
         )
         total_fulfilled = len(desired_price) + len(desired_pt)
         dropped = total_requested - total_fulfilled
@@ -582,8 +614,8 @@ class SubscriptionPolicy:
         except (KeyError, TypeError, ValueError):
             return None
 
-    def _get_manual_pt_codes(self, registered_pt: Set[str]) -> Set[str]:
-        if not registered_pt or not self._streaming_stock_repo:
+    def _get_desired_manual_pt_codes(self) -> Set[str]:
+        if not self._streaming_stock_repo:
             return set()
         source_getter = getattr(self._streaming_stock_repo, "get_pt_subscription_sources", None)
         if not callable(source_getter):
@@ -592,9 +624,33 @@ class SubscriptionPolicy:
         if not isinstance(sources, dict):
             return set()
         return {
-            code for code in registered_pt
-            if sources.get(code) == StreamingStockRepo.SOURCE_MANUAL
+            code for code, source in sources.items()
+            if source == StreamingStockRepo.SOURCE_MANUAL
         }
+
+    def _get_manual_pt_codes(self, registered_pt: Set[str]) -> Set[str]:
+        return registered_pt & self._get_desired_manual_pt_codes()
+
+    def _get_reserved_manual_pt_slots(self, ledger: Optional[dict], additional_code: Optional[str] = None) -> int:
+        desired_manual = self._get_desired_manual_pt_codes()
+        if additional_code:
+            desired_manual.add(additional_code)
+        manual_limit = calculate_manual_pt_restore_limit(self._refs, self.MAX_WS_SLOTS, ledger)
+        registered = self._get_manual_pt_codes(ledger["program_trading_codes"]) if ledger else set()
+        # 이미 활성인 수동 PT와 복원 예정인 수동 PT의 슬롯을 일반 구독에서 보호한다.
+        return max(len(registered), min(len(desired_manual), manual_limit))
+
+    async def make_room_for_manual_pt(self, code: str) -> bool:
+        """자동 PT가 없더라도 낮은 우선순위 PRICE 슬롯을 수동 PT에 양보한다."""
+        ledger = self._get_broker_ledger()
+        if ledger is None:
+            return False
+        manual_codes = self._get_desired_manual_pt_codes() | {code}
+        if len(manual_codes) > calculate_manual_pt_restore_limit(self._refs, self.MAX_WS_SLOTS, ledger):
+            return False
+        await self._rebalance(additional_manual_pt_code=code)
+        ledger = self._get_broker_ledger()
+        return ledger is not None and ledger["total"] < self.MAX_WS_SLOTS
 
     def _calculate_used_slots(self) -> int:
         """
