@@ -538,6 +538,7 @@ class OverseasBootstrap:
             us_market_calendar_service=us_calendar,
             shadow_journal=paper_journal, ohlcv_cache=intraday_ohlcv_cache,
             fx_service=ctx.overseas_fx_service,
+            price_feed=getattr(getattr(ctx, "overseas_favorite_price_alert_task", None), "price_feed", None),
             check_interval_sec=getattr(vbo_cfg, "poll_interval_sec", 60),
             session_prepare_delay_min=getattr(vbo_cfg, "session_prepare_delay_min", 5),
             eod_exit_before_min=getattr(vbo_cfg, "eod_exit_before_min", 10),

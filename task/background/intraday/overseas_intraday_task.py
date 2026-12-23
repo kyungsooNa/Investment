@@ -24,6 +24,7 @@ from typing import Optional
 
 from common.types import ErrorCode
 from interfaces.schedulable_task import SchedulableTask, TaskPriority, TaskState
+from services.overseas_price_feed import OverseasQuote
 
 
 class OverseasIntradayTask(SchedulableTask):
@@ -32,6 +33,7 @@ class OverseasIntradayTask(SchedulableTask):
     # 5초 제한은 정상적으로 대기 중인 요청까지 취소하므로 한 번의 공유 큐 묶음을 허용한다.
     FETCH_TIMEOUT_SEC = 15.0
     DEFAULT_CLOSE_TIME = "16:00"
+    SHARED_QUOTE_MAX_AGE_SEC = 15.0
 
     def __init__(
         self,
@@ -43,6 +45,7 @@ class OverseasIntradayTask(SchedulableTask):
         shadow_journal=None,
         ohlcv_cache=None,
         fx_service=None,
+        price_feed=None,
         check_interval_sec: Optional[int] = None,
         session_prepare_delay_min: int = 5,
         eod_exit_before_min: int = 10,
@@ -55,6 +58,13 @@ class OverseasIntradayTask(SchedulableTask):
         self._journal = shadow_journal
         self._ohlcv_cache = ohlcv_cache
         self._fx_service = fx_service
+        self._price_feed = price_feed
+        self._shared_watchers: dict[tuple[str, str], list] = {}
+        self._pending_quotes: dict[tuple[str, str], OverseasQuote] = {}
+        self._last_shared_sequence: dict[tuple, int] = {}
+        self._shared_event = asyncio.Event()
+        if self._price_feed is not None:
+            self._price_feed.set_favorite_listener(self._queue_favorite_quote)
         self._check_interval_sec = check_interval_sec or self.CHECK_INTERVAL_SEC
         self._prepare_delay_min = session_prepare_delay_min
         self._eod_exit_before_min = eod_exit_before_min
@@ -96,6 +106,7 @@ class OverseasIntradayTask(SchedulableTask):
             "prepared_strategies": self._prepared_strategies,
             "total_strategies": self._total_strategies,
             "preparing_strategy": self._preparing_strategy,
+            "shared_price_feed": self._price_feed is not None,
             # 폴링 루프는 패스 사이에 IDLE 로 돌아오므로 `running` 만 보면 가동 중인
             # 태스크와 아예 기동되지 않은 태스크가 똑같이 보인다.
             "armed": self._task is not None and not self._task.done(),
@@ -107,6 +118,8 @@ class OverseasIntradayTask(SchedulableTask):
 
     async def start(self) -> None:
         if self._task is None or self._task.done():
+            if self._price_feed is not None:
+                self._price_feed.set_favorite_listener(self._queue_favorite_quote)
             self._task = asyncio.create_task(self._loop())
 
     async def stop(self) -> None:
@@ -115,6 +128,12 @@ class OverseasIntradayTask(SchedulableTask):
             await asyncio.gather(self._task, return_exceptions=True)
         self._task = None
         self._state = TaskState.STOPPED
+        if self._price_feed is not None:
+            self._price_feed.set_favorite_listener(None)
+        self._shared_watchers.clear()
+        self._pending_quotes.clear()
+        self._last_shared_sequence.clear()
+        self._shared_event.clear()
 
     async def suspend(self) -> None:
         self._state = TaskState.SUSPENDED
@@ -135,7 +154,23 @@ class OverseasIntradayTask(SchedulableTask):
                 break
             except Exception as exc:
                 self._logger.error("%s: loop error — %s", self.task_name, exc, exc_info=True)
+            await self._wait_for_next_poll()
+
+    async def _wait_for_next_poll(self) -> None:
+        if self._price_feed is None:
             await asyncio.sleep(self._check_interval_sec)
+            return
+        # 관심종목 틱에 즉시 응답하면서도 원래 폴링 주기는 유지한다.
+        deadline = asyncio.get_running_loop().time() + self._check_interval_sec
+        while True:
+            await self._drain_shared_quotes()
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                return
+            try:
+                await asyncio.wait_for(self._shared_event.wait(), timeout=remaining)
+            except asyncio.TimeoutError:
+                return
 
     async def _tick(self) -> None:
         now = self._market_clock.get_current_kst_time()
@@ -188,6 +223,13 @@ class OverseasIntradayTask(SchedulableTask):
         if self._ohlcv_cache is not None:
             self._ohlcv_cache.clear()
         watchers: dict[str, list] = {}
+        shared_watchers: dict[tuple[str, str], list] = {}
+        if self._price_feed is not None:
+            if self._session_date != today:
+                self._last_shared_sequence.clear()
+                self._pending_quotes.clear()
+                self._shared_watchers.clear()
+            self._session_date = today
         self._prepared_strategies = 0
         self._total_strategies = len(active_strategies)
         self._preparing_strategy = None
@@ -196,16 +238,24 @@ class OverseasIntradayTask(SchedulableTask):
             self._preparing_strategy = getattr(svc, "STRATEGY_NAME", type(svc).__name__)
             await self._safe(svc, svc.prepare_session(today), "prepare_session")
             self._prepared_strategies += 1
-            for code in svc.watch_codes():
-                watchers.setdefault(code, []).append(svc)
+            codes = svc.watch_codes()
+            if self._price_feed is not None:
+                self._register_shared_watchers(shared_watchers, svc, codes, today)
+                # 지난 패스의 감시 목록은 계속 사용한다. 신규 목록은 비교 전략까지
+                # 준비된 뒤 한 번에 교체해 같은 틱을 받도록 한다.
+                await self._drain_shared_quotes()
+            else:
+                for code in codes:
+                    watchers.setdefault(code, []).append(svc)
 
         self._preparing_strategy = None
         self._session_date = today
-        self._watch_count = len(watchers)
+        self._shared_watchers = shared_watchers
+        self._watch_count = len(self._shared_watchers) if self._price_feed is not None else len(watchers)
         if eod_window:
-            self._set_phase("eod", f"마감 전 멀티데이 전략 {len(watchers)}개 종목을 폴링 중입니다.")
-        elif watchers:
-            self._set_phase("polling", f"감시 {len(watchers)}개 종목을 폴링 중입니다.")
+            self._set_phase("eod", f"마감 전 멀티데이 전략 {self._watch_count}개 종목을 폴링 중입니다.")
+        elif self._watch_count:
+            self._set_phase("polling", f"감시 {self._watch_count}개 종목을 폴링 중입니다.")
         else:
             # 감시 0개는 "전략이 켜져 있는데 아무것도 하지 않는" 상태다. 후보 조회
             # 실패·당일 봉 미생성·전략 조건 미달이 모두 여기로 모이므로 화면에 남긴다.
@@ -215,19 +265,82 @@ class OverseasIntradayTask(SchedulableTask):
                 "만족한 종목이 없습니다.",
             )
 
-        for code, services in watchers.items():
-            tick = await self._fetch_tick(code)
-            if tick is None:
-                continue
-            price, volume = tick
-            for svc in services:
-                await self._safe(svc, svc.on_price(code, price, volume=volume), "on_price")
+        if self._price_feed is not None:
+            for code, exchange in self._shared_watchers:
+                quote = await self._price_feed.get_quote(code, exchange)
+                if quote is not None:
+                    await self._dispatch_shared_quote(quote)
+                await self._drain_shared_quotes()
+        else:
+            for code, services in watchers.items():
+                tick = await self._fetch_tick(code)
+                if tick is None:
+                    continue
+                price, volume = tick
+                for svc in services:
+                    await self._safe(svc, svc.on_price(code, price, volume=volume), "on_price")
         # 폴링 패스마다 파일로 내린다 — EOD 까지 메모리에 들고 있으면 세션 중 재시작
         # 한 번에 그날 기록이 통째로 사라진다(2026-08-05 실측 유실).
         self._flush_journal(today)
         # 진입 신호가 없는 동안에도 환율 상태를 갱신한다. 가격 평가·청산 이후 실행.
         if self._fx_service is not None:
             await self._fx_service.get_rate()
+
+    def _register_shared_watchers(self, watchers, svc, codes, today: str) -> None:
+        state = svc.get_state()
+        if not isinstance(state, dict):
+            state = {}
+        positions = state.get("positions") or {}
+        watch = state.get("watch") or {}
+        for code in codes:
+            if state.get("session_date", today) != today and code not in positions:
+                continue
+            details = positions.get(code) or watch.get(code) or {}
+            exchange = details.get("exchange", "NASD")
+            key = (code, str(getattr(exchange, "value", exchange)).upper())
+            watchers.setdefault(key, []).append(svc)
+
+    def _queue_favorite_quote(self, quote: OverseasQuote) -> None:
+        """관심종목 루프는 주문을 실행하지 않고 최신 스냅샷을 전달한다."""
+        if self._state in (TaskState.STOPPED, TaskState.SUSPENDED) or quote.key not in self._shared_watchers:
+            return
+        self._pending_quotes[quote.key] = quote
+        self._shared_event.set()
+
+    async def _drain_shared_quotes(self) -> None:
+        pending, self._pending_quotes = self._pending_quotes, {}
+        self._shared_event.clear()
+        for quote in pending.values():
+            await self._dispatch_shared_quote(quote, from_favorite=True)
+        if pending and self._session_date:
+            self._flush_journal(self._session_date)
+
+    async def _dispatch_shared_quote(self, quote: OverseasQuote, *, from_favorite: bool = False) -> None:
+        """정규 폴링·관심종목의 틱을 동일한 태스크에서 직렬로 판정한다."""
+        if self._state in (TaskState.STOPPED, TaskState.SUSPENDED):
+            return
+        now = self._market_clock.get_current_kst_time()
+        today = self._market_clock.get_current_kst_date_str()
+        if (today != self._session_date or not self._market_clock.is_market_operating_hours(now)
+                or (self._us_mcs is not None and not self._us_mcs.is_trading_day(today))
+                or not self._price_feed.is_fresh(quote, self.SHARED_QUOTE_MAX_AGE_SEC)):
+            return
+        eod_window = self._is_eod_window(now, today)
+        for svc in self._shared_watchers.get(quote.key, ()):
+            now = self._market_clock.get_current_kst_time()
+            if not self._market_clock.is_market_operating_hours(now) or self._state == TaskState.SUSPENDED:
+                break
+            if (eod_window or self._is_eod_window(now, today)) and svc.EOD_EXIT:
+                continue
+            key = (id(svc), quote.key)
+            if quote.sequence <= self._last_shared_sequence.get(key, 0):
+                continue
+            self._last_shared_sequence[key] = quote.sequence
+            action = await self._safe(svc, svc.on_price(quote.symbol, quote.price, volume=quote.volume), "on_price")
+            if from_favorite and isinstance(action, dict):
+                self._logger.info({"event": "overseas_intraday_favorite_quote_action",
+                                   "strategy": svc.STRATEGY_NAME, "code": quote.symbol,
+                                   "action": action.get("action"), "price": quote.price})
 
     async def _retry_eod_exits(self, today: str) -> None:
         """EOD 청산이 거부돼 남은 당일매매 보유를 이후 EOD 패스마다 다시 청산한다.
@@ -245,12 +358,15 @@ class OverseasIntradayTask(SchedulableTask):
                 continue
             # 이 구간엔 당일매매 종목을 폴링하지 않는다 — 낡은 가격 기준 지정가는 급락 중
             # 계속 체결되지 않으므로 재시도 전에 시세를 새로 받는다(실패하면 직전 가격 유지).
-            for code in positions:
-                if code not in prices:
-                    tick = await self._fetch_tick(code)
-                    prices[code] = tick[0] if tick else None
-                if prices[code] is not None:
-                    svc.mark_price(code, prices[code])
+            for code, position in positions.items():
+                exchange = position.get("exchange", "NASD")
+                key = (code, exchange)
+                if key not in prices:
+                    tick = (await self._fetch_tick(code, exchange) if self._price_feed is not None
+                            else await self._fetch_tick(code))
+                    prices[key] = tick[0] if tick else None
+                if prices[key] is not None:
+                    svc.mark_price(code, prices[key])
             actions = await self._safe(svc, svc.close_all(reason="eod"), "eod_exit_retry")
             exits += len(actions or [])
         if exits:
@@ -284,13 +400,16 @@ class OverseasIntradayTask(SchedulableTask):
         except Exception as exc:
             self._logger.warning("%s: 저널 flush 실패 — %s", self.task_name, exc)
 
-    async def _fetch_tick(self, code: str) -> Optional[tuple]:
+    async def _fetch_tick(self, code: str, exchange="NASD") -> Optional[tuple]:
         """현재가 스냅샷 1건 → (가격, 누적거래량).
 
         거래량(`tvol`)은 거래량 조건을 쓰는 전략의 유일한 소스다 — 해외는 분봉이
         없어 이보다 촘촘한 누적 거래량 소스가 없다. 없으면 None 으로 넘겨
         전략이 fail-closed 판정하게 한다.
         """
+        if self._price_feed is not None:
+            quote = await self._price_feed.get_quote(code, exchange)
+            return (quote.price, quote.volume) if quote is not None else None
         try:
             resp = await asyncio.wait_for(
                 self._broker.get_overseas_price(code), timeout=self.FETCH_TIMEOUT_SEC,

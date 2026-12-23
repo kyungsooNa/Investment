@@ -1069,16 +1069,19 @@ def test_intraday_vbo_not_built_when_disabled(patched_service_container_deps):
     assert ctx.overseas_intraday_vbo_service is None
 
 
-def test_intraday_vbo_built_with_order_path_locked(patched_service_container_deps):
+@pytest.mark.parametrize("market_mode", ["domestic", "overseas_us"])
+def test_intraday_vbo_built_with_order_path_locked(patched_service_container_deps, market_mode):
     """enabled=true 면 조립하되 주문 서비스는 live_enabled=False 로 고정한다(자동 실주문 잠금)."""
     from config.config_loader import AppConfig
     from view.web.bootstrap.service_container import ServiceContainer
 
     ctx = _make_fake_context()
+    ctx.market_mode = market_mode
     ctx.enabled_market_modes = ["domestic", "overseas_us"]
     ctx.overseas_stock_code_repository = MagicMock()
     ctx.full_config = AppConfig(
         web={"host": "localhost", "port": 8080},
+        market_mode=market_mode,
         # allow_live_trading=True 여도 자동 경로는 열리지 않아야 한다.
         overseas_stock={"allow_live_trading": True, "intraday_vbo": {"enabled": True, "top_n": 7}},
     )
@@ -1098,6 +1101,7 @@ def test_intraday_vbo_built_with_order_path_locked(patched_service_container_dep
     shared_query = svc_cls.call_args.kwargs["stock_query_service"]
     assert candidate_cls.call_args.kwargs["stock_query_service"] is shared_query
     assert task_cls.call_args.kwargs["ohlcv_cache"] is shared_query
+    assert task_cls.call_args.kwargs["price_feed"] is ctx.overseas_favorite_price_alert_task.price_feed
     # 장중 paper 저널은 국내 event_shadow 와 버퍼를 공유하면 안 된다 —
     # 틱마다 flush 하므로 공유 시 남의 기록이 US 거래일 파일로 딸려간다.
     paper_journal = order_cls.call_args.kwargs["journal"]

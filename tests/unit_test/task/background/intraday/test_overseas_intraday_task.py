@@ -17,6 +17,7 @@ from interfaces.schedulable_task import TaskPriority, TaskState
 from task.background.intraday.overseas_intraday_task import OverseasIntradayTask
 from common.types import ErrorCode, ResCommonResponse
 from services.overseas_intraday_vbo_service import OverseasIntradayVBOService
+from services.overseas_price_feed import OverseasPriceFeed
 
 _NY = pytz.timezone("America/New_York")
 
@@ -33,7 +34,7 @@ def _price(value):
 
 
 def _task(*, now=None, operating=True, trading_day=True, early_close=False, watch=("AAA",),
-          journal=None, fx_service=None):
+          journal=None, fx_service=None, broker=None, price_feed=None):
     clock = MagicMock()
     clock.get_current_kst_time = MagicMock(return_value=now or _ny(10, 0))
     clock.get_current_kst_date_str = MagicMock(return_value="20260512")
@@ -50,8 +51,9 @@ def _task(*, now=None, operating=True, trading_day=True, early_close=False, watc
     vbo.on_price = AsyncMock(return_value=None)
     vbo.close_all = AsyncMock(return_value=[])
 
-    broker = MagicMock()
-    broker.get_overseas_price = AsyncMock(return_value=_price(106.0))
+    if broker is None:
+        broker = MagicMock()
+        broker.get_overseas_price = AsyncMock(return_value=_price(106.0))
 
     task = OverseasIntradayTask(
         strategy_services=[vbo],
@@ -60,12 +62,90 @@ def _task(*, now=None, operating=True, trading_day=True, early_close=False, watc
         us_market_calendar_service=us_mcs,
         shadow_journal=journal,
         fx_service=fx_service,
+        price_feed=price_feed,
         logger=MagicMock(),
         session_prepare_delay_min=5,
         eod_exit_before_min=10,
     )
     return SimpleNamespace(task=task, vbo=vbo, broker=broker, clock=clock, us_mcs=us_mcs,
                            journal=journal)
+
+
+async def test_favorite_quote_is_evaluated_between_polls_and_only_once():
+    now = [0.0]
+    broker = MagicMock()
+    broker.get_overseas_price = AsyncMock(return_value=_price(106.0))
+    feed = OverseasPriceFeed(broker, clock=lambda: now[0])
+    t = _task(broker=broker, price_feed=feed)
+    t.vbo.EOD_EXIT = True
+    await t.task._tick()
+    assert t.task.get_progress()["shared_price_feed"] is True
+    t.vbo.on_price.assert_awaited_once()
+
+    now[0] = 6
+    broker.get_overseas_price.return_value = ResCommonResponse(
+        rt_cd="0", msg1="OK", data=SimpleNamespace(price=110, volume=321, change_rate=3),
+    )
+    quote = await feed.get_quote("AAA", "NASD")
+    feed.publish_favorite(quote)
+    await t.task._drain_shared_quotes()
+    t.vbo.on_price.assert_awaited_with("AAA", 110.0, volume=321.0)
+    assert t.vbo.on_price.await_count == 2
+
+    # 전략의 다음 폴링과 관심종목의 중복 통지가 같은 스냅샷을 재평가하지 않는다.
+    feed.publish_favorite(quote)
+    await t.task._tick()
+    assert t.vbo.on_price.await_count == 2
+    assert broker.get_overseas_price.await_count == 2
+
+
+async def test_favorite_quotes_do_not_trade_wrong_exchange_stale_or_eod():
+    now = [0.0]
+    broker = MagicMock()
+    broker.get_overseas_price = AsyncMock(return_value=_price(106.0))
+    feed = OverseasPriceFeed(broker, clock=lambda: now[0])
+    t = _task(broker=broker, price_feed=feed)
+    t.vbo.EOD_EXIT = True
+    await t.task._tick()
+    t.vbo.on_price.reset_mock()
+
+    feed.publish_favorite(await feed.get_quote("AAA", "NYSE"))
+    await t.task._drain_shared_quotes()
+    now[0] = 6
+    stale = await feed.get_quote("AAA", "NASD")
+    feed.publish_favorite(stale)
+    now[0] = 30
+    await t.task._drain_shared_quotes()
+    t.clock.get_current_kst_time.return_value = _ny(15, 55)
+    feed.publish_favorite(await feed.get_quote("AAA", "NASD"))
+    await t.task._drain_shared_quotes()
+    t.vbo.on_price.assert_not_awaited()
+
+
+async def test_waiting_strategy_loop_wakes_for_favorite_quote_before_poll_deadline():
+    now = [0.0]
+    broker = MagicMock()
+    broker.get_overseas_price = AsyncMock(return_value=_price(106.0))
+    feed = OverseasPriceFeed(broker, clock=lambda: now[0])
+    t = _task(broker=broker, price_feed=feed)
+    await t.task._tick()
+    seen = asyncio.Event()
+
+    async def observe(code, price, volume=None):
+        seen.set()
+
+    t.vbo.on_price.side_effect = observe
+    wait_task = asyncio.create_task(t.task._wait_for_next_poll())
+    try:
+        now[0] = 6
+        broker.get_overseas_price.return_value = _price(111.0)
+        feed.publish_favorite(await feed.get_quote("AAA", "NASD"))
+        await asyncio.wait_for(seen.wait(), timeout=1)
+        assert t.vbo.on_price.await_args.args == ("AAA", 111.0)
+        assert not wait_task.done()
+    finally:
+        wait_task.cancel()
+        await asyncio.gather(wait_task, return_exceptions=True)
 
 
 @pytest.mark.asyncio
@@ -408,7 +488,7 @@ def _strategy(name, watch):
     return svc
 
 
-def _multi_task(services, *, now=None, price=106.0, volume=900_000.0):
+def _multi_task(services, *, now=None, price=106.0, volume=900_000.0, quote_clock=None):
     clock = MagicMock()
     clock.get_current_kst_time = MagicMock(return_value=now or _ny(10, 0))
     clock.get_current_kst_date_str = MagicMock(return_value="20260512")
@@ -421,12 +501,14 @@ def _multi_task(services, *, now=None, price=106.0, volume=900_000.0):
     broker.get_overseas_price = AsyncMock(return_value=ResCommonResponse(
         rt_cd=ErrorCode.SUCCESS.value, msg1="ok",
         data=SimpleNamespace(price=price, volume=volume)))
+    feed = OverseasPriceFeed(broker, clock=quote_clock) if quote_clock is not None else None
     task = OverseasIntradayTask(
         strategy_services=services, broker=broker, market_clock=clock,
         us_market_calendar_service=us_mcs, logger=MagicMock(),
         session_prepare_delay_min=5, eod_exit_before_min=10,
+        price_feed=feed,
     )
-    return SimpleNamespace(task=task, broker=broker)
+    return SimpleNamespace(task=task, broker=broker, feed=feed)
 
 
 @pytest.mark.asyncio
@@ -479,6 +561,45 @@ async def test_tick_can_drive_real_vbo_strategy_with_volume_payload():
     await t.task._tick()
 
     assert vbo._orders.place_entry.await_count == 1
+
+
+async def test_favorite_breakout_drives_real_vbo_without_second_order_on_poll():
+    vbo = OverseasIntradayVBOService(MagicMock(), MagicMock(), MagicMock(), logger=MagicMock())
+    vbo.prepare_session = AsyncMock(return_value=1)
+    vbo._watch = {"AAA": {"target": 105.0, "prev_range": 10.0, "exchange": "NASD"}}
+    vbo._session_date = "20260512"
+    vbo._orders.place_entry = AsyncMock(return_value=ResCommonResponse(rt_cd="0", msg1="OK", data={}))
+    now = [0.0]
+    t = _multi_task([vbo], price=104.0, quote_clock=lambda: now[0])
+    await t.task._tick()
+    vbo._orders.place_entry.assert_not_awaited()
+
+    now[0] = 6
+    t.broker.get_overseas_price.return_value = _price(106.0)
+    t.feed.publish_favorite(await t.feed.get_quote("AAA", "NASD"))
+    await t.task._drain_shared_quotes()
+    vbo._orders.place_entry.assert_awaited_once()
+    assert vbo._orders.place_entry.await_args.kwargs["limit_price"] == 106.0
+
+    await t.task._tick()
+    vbo._orders.place_entry.assert_awaited_once()
+    assert t.broker.get_overseas_price.await_count == 2
+
+
+async def test_favorite_quote_during_initial_preparation_is_shared_by_primary_and_shadow():
+    primary = _strategy("primary", ["AAA"])
+    shadow = _strategy("shadow", ["AAA"])
+    t = _multi_task([primary, shadow], quote_clock=lambda: 0.0)
+
+    async def prepare_primary(*args):
+        t.feed.publish_favorite(await t.feed.get_quote("AAA", "NASD"))
+        return 1
+
+    primary.prepare_session.side_effect = prepare_primary
+    await t.task._tick()
+    primary.on_price.assert_awaited_once_with("AAA", 106.0, volume=900_000.0)
+    shadow.on_price.assert_awaited_once_with("AAA", 106.0, volume=900_000.0)
+    t.broker.get_overseas_price.assert_awaited_once()
 
 
 @pytest.mark.asyncio

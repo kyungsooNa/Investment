@@ -20,7 +20,7 @@ def _price_response(price, change_rate):
     )
 
 
-def _build_task(*, symbols, broker, market_open=True, trading_day=True, meta=None):
+def _build_task(*, symbols, broker, market_open=True, trading_day=True, meta=None, logger=None):
     repo = MagicMock()
     repo.get_all = AsyncMock(return_value=symbols)
     alert_service = MagicMock()
@@ -40,6 +40,7 @@ def _build_task(*, symbols, broker, market_open=True, trading_day=True, meta=Non
         market_clock=market_clock,
         overseas_stock_code_repository=overseas_codes,
         us_market_calendar_service=calendar,
+        logger=logger,
     )
     return task, repo, alert_service
 
@@ -140,12 +141,27 @@ async def test_timeout_warning_includes_exception_type_when_message_is_empty():
     broker = MagicMock()
     broker.get_overseas_price = AsyncMock(side_effect=asyncio.TimeoutError())
     logger = MagicMock()
-    task, _, _ = _build_task(symbols=["AAPL"], broker=broker)
-    task._logger = logger
+    task, _, _ = _build_task(symbols=["AAPL"], broker=broker, logger=logger)
 
     await task._tick()
 
     assert logger.warning.call_args.args[-1] == "TimeoutError"
+
+
+async def test_favorite_publishes_price_and_volume_to_strategy_listener():
+    broker = MagicMock()
+    broker.get_overseas_price = AsyncMock(return_value=ResCommonResponse(
+        rt_cd="0", msg1="OK", data=MagicMock(price=110, change_rate=2, volume=12345),
+    ))
+    task, _, alert_service = _build_task(symbols=["AAPL"], broker=broker)
+    listener = MagicMock()
+    task.price_feed.set_favorite_listener(listener)
+
+    await task._tick()
+    listener.assert_called_once()
+    quote = listener.call_args.args[0]
+    assert (quote.symbol, quote.price, quote.volume) == ("AAPL", 110.0, 12345.0)
+    alert_service.handle_price_tick.assert_awaited_once_with("AAPL", price=110.0, rate=2.0)
 
 
 def test_price_fetch_timeout_allows_for_shared_paper_api_queue():

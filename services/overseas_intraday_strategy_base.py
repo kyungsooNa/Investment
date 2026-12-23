@@ -161,22 +161,25 @@ class OverseasIntradayStrategyBase:
         ex = exchange or self._default_exchange
         candidates = await self._candidate_service.get_candidates(
             ex,
-            top_n=self._top_n,
-            selection_key=self.STRATEGY_NAME,
-            selection_date=trade_date,
-            selection_pool_size=self._top_n * 2,
+            top_n=0,
         )
 
+        # 거래대금 내림차순 풀에서 전략 셋업을 통과한 종목으로 감시 한도를 채운다.
+        # 상위 적격 N개가 채워지면 이후 순위는 평가할 필요가 없다.
         watch: Dict[str, Dict[str, Any]] = {}
+        evaluated = 0
         for cand in candidates or []:
             code = cand.get("code")
             if not code:
                 continue
+            evaluated += 1
             setup = await self._prepare_one(code, trade_date, ex)
             if setup:
                 setup["exchange"] = ex
                 setup["name"] = cand.get("name", code)
                 watch[code] = setup
+                if self._top_n > 0 and len(watch) >= self._top_n:
+                    break
 
         self._session_date = trade_date
         self._watch = watch
@@ -184,6 +187,7 @@ class OverseasIntradayStrategyBase:
             "event": f"{self.EVENT_PREFIX}_session", "strategy": self.STRATEGY_NAME,
             "trade_date": trade_date, "exchange": ex.value,
             "candidates": len(candidates or []), "watch": len(watch),
+            "evaluated": evaluated, "watch_codes": list(watch),
             "restored_positions": len(self._positions),
             "attempt": self._empty_attempts,
         })

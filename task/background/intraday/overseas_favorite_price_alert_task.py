@@ -5,9 +5,9 @@ import asyncio
 import logging
 from typing import Optional
 
-from common.types import ErrorCode
 from interfaces.schedulable_task import SchedulableTask, TaskPriority, TaskState
 from repositories.favorite_repository import MARKET_OVERSEAS_US
+from services.overseas_price_feed import OverseasPriceFeed
 
 
 class OverseasFavoritePriceAlertTask(SchedulableTask):
@@ -16,20 +16,20 @@ class OverseasFavoritePriceAlertTask(SchedulableTask):
     CHECK_INTERVAL_SEC = 60
     # 장중 전략과 동일한 VTS 해외시세 큐를 공유한다. 초당 1건 제한에서 5초는
     # 정상 대기 요청까지 끊으므로 관심종목 한 묶음이 빠져나갈 시간을 허용한다.
-    FETCH_TIMEOUT_SEC = 15.0
+    FETCH_TIMEOUT_SEC = OverseasPriceFeed.FETCH_TIMEOUT_SEC
     DEFAULT_EXCHANGE = "NASD"
 
     def __init__(self, *, favorite_repository, broker, alert_service, market_clock,
                  overseas_stock_code_repository=None, us_market_calendar_service=None,
                  check_interval_sec: Optional[int] = None, logger=None) -> None:
         self._favorite_repository = favorite_repository
-        self._broker = broker
         self._alert_service = alert_service
         self._market_clock = market_clock
         self._overseas_stock_code_repository = overseas_stock_code_repository
         self._us_mcs = us_market_calendar_service
         self._check_interval_sec = check_interval_sec or self.CHECK_INTERVAL_SEC
         self._logger = logger or logging.getLogger(__name__)
+        self._price_feed = OverseasPriceFeed(broker, logger=self._logger)
         self._state = TaskState.IDLE
         self._task: Optional[asyncio.Task] = None
 
@@ -47,6 +47,10 @@ class OverseasFavoritePriceAlertTask(SchedulableTask):
 
     def get_progress(self) -> dict:
         return {"running": self._state == TaskState.RUNNING}
+
+    @property
+    def price_feed(self) -> OverseasPriceFeed:
+        return self._price_feed
 
     async def start(self) -> None:
         if self._task is None or self._task.done():
@@ -94,19 +98,11 @@ class OverseasFavoritePriceAlertTask(SchedulableTask):
             await self._alert_service.handle_price_tick(symbol, price=price, rate=rate)
 
     async def _fetch_price_rate(self, symbol: str):
-        try:
-            response = await asyncio.wait_for(
-                self._broker.get_overseas_price(symbol, exchange=self._exchange_of(symbol)),
-                timeout=self.FETCH_TIMEOUT_SEC,
-            )
-        except Exception as exc:
-            detail = str(exc) or type(exc).__name__
-            self._logger.warning("%s: %s 현재가 조회 예외 — %s", self.task_name, symbol, detail)
+        quote = await self._price_feed.get_quote(symbol, self._exchange_of(symbol))
+        if quote is None:
             return None, None
-        if response.rt_cd != ErrorCode.SUCCESS.value:
-            self._logger.warning("%s: %s 현재가 조회 실패 — %s", self.task_name, symbol, response.msg1)
-            return None, None
-        return getattr(response.data, "price", None), getattr(response.data, "change_rate", None)
+        self._price_feed.publish_favorite(quote)
+        return quote.price, quote.change_rate
 
     def _exchange_of(self, symbol: str) -> str:
         if self._overseas_stock_code_repository is None:
