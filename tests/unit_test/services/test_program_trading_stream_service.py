@@ -908,14 +908,46 @@ def test_get_background_task_status_reports_internal_loops(manager):
 
 
 @pytest.mark.asyncio
-async def test_hourly_tick_alert_loop_sends_immediately_when_market_open(manager):
+@pytest.mark.parametrize("checked_at, open_time, ready_at, delay", [
+    ("09:00:54", "09:00", "09:05:00", 246),
+    ("10:04:59", "10:00", "10:05:00", 1),
+])
+async def test_hourly_tick_alert_loop_waits_five_minutes_after_open(
+    manager, checked_at, open_time, ready_at, delay,
+):
+    """실제 개장 시각부터 5분이 지나면 첫 알림을 보내고 매시간 반복한다."""
+    manager.send_subscribed_last_tick_alert = AsyncMock(return_value=True)
+    mock_mcs = MagicMock()
+    mock_mcs.is_market_open_now = AsyncMock(return_value=True)
+    clock = MarketClock(special_market_hours={"20261223": {"open": open_time}})
+    before = clock.market_timezone.localize(datetime.fromisoformat(f"2026-12-23T{checked_at}"))
+    ready = clock.market_timezone.localize(datetime.fromisoformat(f"2026-12-23T{ready_at}"))
+    manager.wire_alert_dependencies(market_calendar_service=mock_mcs, market_clock=clock)
+
+    with patch.object(clock, "get_current_kst_time", side_effect=[before, ready]), patch(
+        "services.program_trading_stream_service.asyncio.sleep",
+        new_callable=AsyncMock,
+        side_effect=[None, asyncio.CancelledError],
+    ) as sleep_mock:
+        with pytest.raises(asyncio.CancelledError):
+            await manager._hourly_tick_alert_loop()
+
+    manager.send_subscribed_last_tick_alert.assert_awaited_once()
+    assert [call.args for call in sleep_mock.await_args_list] == [(delay,), (3600,)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("checked_at", ["09:05:00", "12:30:00"])
+async def test_hourly_tick_alert_loop_sends_immediately_when_market_open(manager, checked_at):
     """장중 재시작 시 첫 tick 상태 알림을 한 시간 뒤로 미루지 않는다."""
     manager.send_subscribed_last_tick_alert = AsyncMock(return_value=True)
     mock_mcs = MagicMock()
     mock_mcs.is_market_open_now = AsyncMock(return_value=True)
-    manager.wire_alert_dependencies(market_calendar_service=mock_mcs)
+    clock = MarketClock()
+    now = clock.market_timezone.localize(datetime.fromisoformat(f"2026-12-23T{checked_at}"))
+    manager.wire_alert_dependencies(market_calendar_service=mock_mcs, market_clock=clock)
 
-    with patch(
+    with patch.object(clock, "get_current_kst_time", return_value=now), patch(
         "services.program_trading_stream_service.asyncio.sleep",
         new_callable=AsyncMock,
         side_effect=asyncio.CancelledError,

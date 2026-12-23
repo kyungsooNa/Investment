@@ -28,6 +28,7 @@ class ProgramTradingStreamService:
     FLUSH_INTERVAL_SEC = 1.0
     FLUSH_BATCH_SIZE = 100
     HOURLY_TICK_ALERT_INTERVAL_SEC = 60 * 60
+    TICK_ALERT_OPEN_DELAY_SEC = 5 * 60
     CLOSED_MARKET_RECHECK_INTERVAL_SEC = 60
     REGULAR_SESSION_CLOSE_TIME = "15:30"
     CLOSING_AUCTION_START_TIME = "15:20"
@@ -749,6 +750,15 @@ class ProgramTradingStreamService:
         try:
             while True:
                 if await self._is_market_open_for_tick_alert():
+                    if self._market_clock is not None:
+                        now = self._market_clock.get_current_kst_time()
+                        first_alert_at = self._market_clock.get_market_open_time(now) + timedelta(
+                            seconds=self.TICK_ALERT_OPEN_DELAY_SEC
+                        )
+                        delay = (first_alert_at - now).total_seconds()
+                        if delay > 0:
+                            await asyncio.sleep(delay)
+                            continue
                     sent = await self.send_subscribed_last_tick_alert()
                     sleep_seconds = (
                         self.HOURLY_TICK_ALERT_INTERVAL_SEC
