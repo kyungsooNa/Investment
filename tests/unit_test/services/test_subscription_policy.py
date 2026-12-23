@@ -605,6 +605,97 @@ def test_replacement_slot_budget_includes_only_reclaimable_capture_streams(
 
 
 @pytest.mark.asyncio
+async def test_rebalance_reserves_pending_manual_pt_before_lower_priority_streams(
+    policy, mock_streaming, mock_streaming_stock_repo,
+):
+    """수동 PT 미확정 슬롯도 확보하여 재시도 시 자동 구독에 밀리지 않는다."""
+    manual = {f"M{index:05d}" for index in range(6)}
+    price = {f"P{index:05d}" for index in range(31)}
+    capture = {"C00001", "C00002", "C00003"}
+    mock_streaming_stock_repo.get_pt_subscription_sources.return_value = {
+        **{code: "manual" for code in manual},
+        **{code: "program" for code in capture},
+    }
+    mock_streaming.get_subscription_ledger.return_value = {
+        "total": 40,
+        "price_codes": price,
+        "program_trading_codes": set(sorted(manual)[:2]) | capture,
+    }
+    policy._active_codes_price = set(price)
+    policy._active_codes_pt = set(capture)
+    policy._refs = {
+        code: {"price": {
+            "priority": SubscriptionPriority.HIGH if index < 12 else SubscriptionPriority.MEDIUM,
+            "type": StreamingType.UNIFIED_PRICE,
+        }} for index, code in enumerate(sorted(price))
+    }
+    for code in capture:
+        policy._refs[code] = {"microstructure_capture": {
+            "priority": SubscriptionPriority.LOW,
+            "type": StreamingType.PROGRAM_TRADING,
+        }}
+
+    await policy._rebalance()
+
+    assert len(policy._active_codes_price) == 30
+    assert set(sorted(price)[:12]) <= policy._active_codes_price
+    assert not policy._active_codes_pt
+    assert {c.args[0] for c in mock_streaming.unsubscribe_program_trading.await_args_list} == capture
+    assert mock_streaming.unsubscribe_unified_price.await_count == 1
+    assert policy.get_replacement_slot_budget({"microstructure_capture"}) == 0
+
+
+@pytest.mark.asyncio
+async def test_manual_pt_request_reclaims_medium_price_slot_without_automatic_pt(
+    policy, mock_streaming, mock_streaming_stock_repo,
+):
+    manual = {"000660", "005930"}
+    price = {f"P{index:05d}" for index in range(34)}
+    mock_streaming_stock_repo.get_pt_subscription_sources.return_value = {code: "manual" for code in manual}
+    mock_streaming.get_subscription_ledger.side_effect = lambda: {
+        "total": 4 + len(price) + len(manual),
+        "price_codes": set(price),
+        "program_trading_codes": set(manual),
+    }
+    mock_streaming.unsubscribe_unified_price.side_effect = lambda code: price.discard(code) or True
+    policy._active_codes_price = set(price)
+    policy._refs = {
+        code: {"price": {
+            "priority": SubscriptionPriority.HIGH if index < 12 else SubscriptionPriority.MEDIUM,
+            "type": StreamingType.UNIFIED_PRICE,
+        }} for index, code in enumerate(sorted(price))
+    }
+
+    assert await policy.make_room_for_manual_pt("009150") is True
+
+    mock_streaming.unsubscribe_unified_price.assert_awaited_once_with("P00033")
+    assert set(f"P{index:05d}" for index in range(12)) <= policy._active_codes_price
+    assert len(price) == 33
+
+
+@pytest.mark.asyncio
+async def test_capture_rotation_preserves_promoted_manual_pt(
+    policy, mock_streaming, mock_streaming_stock_repo,
+):
+    code = "005930"
+    policy._refs[code] = {"microstructure_capture": {
+        "priority": SubscriptionPriority.LOW,
+        "type": StreamingType.PROGRAM_TRADING,
+    }}
+    policy._active_codes_pt.add(code)
+    mock_streaming_stock_repo.get_pt_subscription_sources.return_value = {code: "manual"}
+    mock_streaming.get_subscription_ledger.return_value = {
+        "total": 1, "price_codes": set(), "program_trading_codes": {code},
+    }
+
+    await policy.sync_subscriptions([], "microstructure_capture", SubscriptionPriority.LOW, StreamingType.PROGRAM_TRADING)
+
+    mock_streaming_stock_repo.unmark_desired.assert_not_awaited()
+    mock_streaming.unsubscribe_program_trading.assert_not_awaited()
+    assert code not in policy._active_codes_pt
+
+
+@pytest.mark.asyncio
 async def test_subscribe_order_follows_priority_not_set_iteration(policy, mock_streaming):
     """슬롯 경합 시 우선순위 높은 종목이 먼저 구독 요청된다."""
     for code in ("000001", "000002", "000003", "000004"):

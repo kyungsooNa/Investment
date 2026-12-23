@@ -201,20 +201,56 @@ async def test_restore_only_manual_pt_when_persisted_sources_are_available(watch
 
 
 @pytest.mark.asyncio
-async def test_restore_skips_capture_paused_manual_pt(watchdog_task):
+async def test_restore_prioritizes_manual_pt_over_medium_and_low_price_requests(
+    watchdog_task, mock_price_subscription_service,
+):
     svc = watchdog_task
     svc.mcs.is_market_open_now = AsyncMock(return_value=True)
-    svc._streaming_stock_repo.get_desired.return_value = {"000001", "000002"}
-    svc._streaming_stock_repo.get_pt_subscription_sources.return_value = {
-        "000001": "manual", "000002": "manual",
+    svc._price_subscription_service = mock_price_subscription_service
+    mock_price_subscription_service.MAX_WS_SLOTS = 40
+    mock_price_subscription_service._refs = {
+        f"P{index:05d}": {"price": {
+            "priority": 1 if index < 12 else 2,
+            "type": StreamingType.UNIFIED_PRICE,
+        }} for index in range(39)
     }
-    svc._streaming_stock_repo.get_capture_paused_manual_pt.return_value = {"000002"}
+    codes = {f"{index:06d}" for index in range(1, 7)}
+    svc._streaming_stock_repo.get_desired.return_value = codes
+    svc._streaming_stock_repo.get_pt_subscription_sources.return_value = {
+        code: "manual" for code in codes
+    }
 
     with patch("task.background.intraday.websocket_watchdog_task.asyncio.sleep", new_callable=AsyncMock):
         await svc._restore_all_subscriptions()
 
-    assert [c.args[0] for c in svc._streaming_service.subscribe_program_trading.await_args_list] == ["000001"]
-    assert "000002" not in svc._capacity_pending_pt_codes
+    assert [c.args[0] for c in svc._streaming_service.subscribe_program_trading.await_args_list] == sorted(codes)
+    assert not svc._capacity_pending_pt_codes
+    mock_price_subscription_service.set_external_reserved_slots.assert_called_once_with(7)
+
+
+@pytest.mark.asyncio
+async def test_restore_makes_room_for_pending_manual_pt_on_full_socket(
+    watchdog_task, mock_price_subscription_service,
+):
+    svc = watchdog_task
+    svc.mcs.is_market_open_now = AsyncMock(return_value=True)
+    svc._price_subscription_service = mock_price_subscription_service
+    mock_price_subscription_service.MAX_WS_SLOTS = 40
+    mock_price_subscription_service._get_broker_ledger.return_value = {
+        "total": 40,
+        "price_codes": {f"P{index:05d}" for index in range(34)},
+        "program_trading_codes": {"000001", "000002"},
+    }
+    codes = {f"{index:06d}" for index in range(1, 7)}
+    svc._streaming_stock_repo.get_desired.return_value = codes
+    svc._streaming_stock_repo.get_pt_subscription_sources.return_value = {code: "manual" for code in codes}
+    call_order = MagicMock()
+    call_order.attach_mock(mock_price_subscription_service._rebalance, "rebalance")
+    call_order.attach_mock(svc._streaming_service.subscribe_program_trading, "subscribe")
+
+    await svc._restore_all_subscriptions(reset_connection=False)
+
+    assert call_order.mock_calls == [call.rebalance(), *[call.subscribe(code) for code in sorted(codes)], call.rebalance()]
 
 
 @pytest.mark.asyncio

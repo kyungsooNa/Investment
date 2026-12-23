@@ -93,6 +93,22 @@ async def test_start_program_trading_does_not_add_companion_price_subscription(m
 
 
 @pytest.mark.asyncio
+async def test_start_manual_pt_requests_room_from_price_policy_when_no_automatic_pt(mock_ctx):
+    code = "009150"
+    mock_ctx.streaming_stock_repo.get_desired.return_value = set()
+    mock_ctx.streaming_stock_repo.get_active.return_value = {"005930"}
+    mock_ctx.streaming_stock_repo.get_pt_subscription_sources.return_value = {"005930": "manual"}
+    mock_ctx.streaming_service.subscribe_program_trading.side_effect = [False, True]
+    mock_ctx.price_subscription_service.make_room_for_manual_pt = AsyncMock(return_value=True)
+
+    assert await mock_ctx.start_program_trading(code) is True
+
+    mock_ctx.price_subscription_service.make_room_for_manual_pt.assert_awaited_once_with(code)
+    assert mock_ctx.streaming_service.subscribe_program_trading.await_count == 2
+    mock_ctx.streaming_stock_repo.mark_active.assert_awaited_once_with(code, StreamingType.PROGRAM_TRADING)
+
+
+@pytest.mark.asyncio
 async def test_stop_program_trading_keeps_independent_price_subscription(mock_ctx):
     """PT 해지 시 별도 체결가 구독 수요가 있으면 H0UNCNT0는 해지하지 않는다."""
     code = "005930"

@@ -876,6 +876,12 @@ class WebAppContext:
             key=lambda code: (evict_rank.get(sources.get(code), 0), code),
         )
         if not candidates:
+            if self.price_subscription_service:
+                make_room = getattr(self.price_subscription_service, "make_room_for_manual_pt", None)
+                if callable(make_room):
+                    result = make_room(target_code)
+                    if inspect.isawaitable(result):
+                        return bool(await result)
             return False
 
         victim = candidates[0]
