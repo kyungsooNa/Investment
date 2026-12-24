@@ -93,15 +93,15 @@ class OverseasIntradayVBOService(OverseasIntradayStrategyBase):
     def _build_setup(self, code, history, today_bar, trade_date) -> Optional[Dict[str, Any]]:
         """당일 봉이 없는 종목은 시가를 알 수 없으므로 제외한다(fail-closed)."""
         if not today_bar or not history:
-            return None
+            return self._reject_setup(code, trade_date, "missing_open_or_history")
         prev = history[-1]
         prev_range = self._f(prev.get("high")) - self._f(prev.get("low"))
         open_ = self._f(today_bar.get("open"))
         if prev_range <= 0 or open_ <= 0:
-            return None
+            return self._reject_setup(code, trade_date, "invalid_open_or_range", open=open_, prev_range=prev_range)
         macd_metrics = self._evaluate_macd_filter(history)
         if macd_metrics is None:
-            return None
+            return self._reject_setup(code, trade_date, "macd_filter")
         setup = {
             "open": open_,
             "prev_range": prev_range,
@@ -111,8 +111,10 @@ class OverseasIntradayVBOService(OverseasIntradayStrategyBase):
             setup.update(macd_metrics)
         return setup
 
-    def _should_enter(self, setup, price, volume, now) -> bool:
-        return price >= setup["target"]
+    def _entry_rejection(self, setup, price, volume, now):
+        if price >= setup["target"]:
+            return None
+        return {"reason": "below_breakout", "target": setup["target"]}
 
     def _stop_price(self, setup, price) -> float:
         return price * (1 + self._stop_loss_pct / 100.0)

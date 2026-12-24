@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import html
 import io
 import re
 import zipfile
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import lru_cache
 from typing import Optional
 from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
 from xml.etree import ElementTree as ET
@@ -481,7 +483,7 @@ class NationalTradeTrendWebClient:
             return detail_text
         try:
             content = await self._fetch_bytes(attachment_url)
-            attachment_text = _extract_hwpx_text(content)
+            attachment_text = await asyncio.to_thread(_extract_hwpx_text, content)
         except (httpx.HTTPError, OSError, zipfile.BadZipFile):
             return detail_text
         if not attachment_text:
@@ -511,7 +513,7 @@ class NationalTradeTrendWebClient:
                     response = await client.get(attachment_url)
                     response.raise_for_status()
                     content = response.content
-            attachment_text = _extract_pdf_text(content)
+            attachment_text = await asyncio.to_thread(_cached_pdf_text, content)
         except (httpx.HTTPError, OSError):
             return detail_text
         if not attachment_text:
@@ -528,7 +530,7 @@ class NationalTradeTrendWebClient:
             return detail_text
         try:
             content = await self._fetch_bytes(attachment_url)
-            attachment_text = _extract_hwpx_text(content)
+            attachment_text = await asyncio.to_thread(_extract_hwpx_text, content)
         except (httpx.HTTPError, OSError, zipfile.BadZipFile):
             return detail_text
         if not attachment_text:
@@ -1522,6 +1524,12 @@ def _extract_pdf_text(content: bytes) -> str:
         return _clean_text(" ".join(page.extract_text() or "" for page in reader.pages))
     except Exception:
         return ""
+
+
+@lru_cache(maxsize=4)
+def _cached_pdf_text(content: bytes) -> str:
+    # 다운로드된 바이트가 같을 때만 추출 결과를 재사용한다.
+    return _extract_pdf_text(content)
 
 
 def format_jeju_semiconductor_report_html(

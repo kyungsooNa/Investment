@@ -18,6 +18,7 @@ class QueuedRequest:
     request_id: str = ""
     request_category: str = "quotation"
     budget_limiter: Any = None
+    cancel_on_abandon: bool = False
 
 
 class ApiRequestQueue:
@@ -56,6 +57,7 @@ class ApiRequestQueue:
         request_id: str = "",
         request_category: str | None = None,
         budget_limiter=None,
+        cancel_on_abandon: bool = False,
         **kwargs,
     ) -> asyncio.Future:
         """
@@ -73,8 +75,9 @@ class ApiRequestQueue:
             request_id=request_id,
             request_category=request_category or self._default_request_category,
             budget_limiter=budget_limiter,
+            cancel_on_abandon=cancel_on_abandon,
         )
-        self._spawn(self._execute(req))
+        self._spawn(req, self._execute(req))
         return future
 
     async def stop(self):
@@ -90,13 +93,22 @@ class ApiRequestQueue:
     # 내부 구현
     # ------------------------------------------------------------------
 
-    def _spawn(self, coro: Coroutine) -> asyncio.Task:
+    def _spawn(self, req: QueuedRequest, coro: Coroutine) -> asyncio.Task:
         task = asyncio.create_task(coro)
         self._pending_tasks.add(task)
         task.add_done_callback(self._pending_tasks.discard)
+        if req.cancel_on_abandon:
+            def cancel_task(future: asyncio.Future) -> None:
+                if future.cancelled():
+                    task.cancel()
+
+            req.future.add_done_callback(cancel_task)
+            task.add_done_callback(lambda _: req.future.remove_done_callback(cancel_task))
         return task
 
     async def _execute(self, req: QueuedRequest):
+        if req.cancel_on_abandon and req.future.cancelled():
+            return
         try:
             limiter = req.budget_limiter or self._budget_limiter
             if limiter is None:
@@ -107,6 +119,8 @@ class ApiRequestQueue:
                 _t_bud = self._pm.start_timer()
                 async with limiter.acquire(req.request_category):
                     self._pm.log_timer(f"RQBudget.{req.request_category}", _t_bud)
+                    if req.cancel_on_abandon and req.future.cancelled():
+                        return
                     result = await req.fn(*req.args, **req.kwargs)
         except Exception as e:
             self._logger.warning(
@@ -114,6 +128,8 @@ class ApiRequestQueue:
             )
             result = None
 
+        if req.cancel_on_abandon and req.future.cancelled():
+            return
         outcome = classify(result)
 
         if outcome == RequestOutcome.DONE:
@@ -138,7 +154,7 @@ class ApiRequestQueue:
                     f"[RetryQueue] {delay:.1f}초 후 재시도 "
                     f"(id={req.request_id}, {req.attempt}/{self.MAX_RETRIES}): {msg}"
                 )
-                self._spawn(self._delay_and_execute(req, delay))
+                self._spawn(req, self._delay_and_execute(req, delay))
 
         else:  # FAIL
             msg = getattr(result, "msg1", "응답 없음")

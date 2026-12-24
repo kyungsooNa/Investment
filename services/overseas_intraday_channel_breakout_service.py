@@ -79,27 +79,30 @@ class OverseasIntradayChannelBreakoutService(OverseasIntradayStrategyBase):
 
     def _build_setup(self, code, history, today_bar, trade_date) -> Optional[Dict[str, Any]]:
         if not history or len(history) < self._min_history():
-            return None
+            return self._reject_setup(code, trade_date, "insufficient_history", bars=len(history or []),
+                                      min_bars=self._min_history())
 
         channel_rows = history[-self._cfg.channel_high_period:]
         channel_high = max((self._f(r.get("high")) for r in channel_rows), default=0.0)
         if channel_high <= 0:
-            return None
+            return self._reject_setup(code, trade_date, "invalid_channel_high")
 
         volumes = [self._f(r.get("volume")) for r in channel_rows if self._f(r.get("volume")) > 0]
         if len(volumes) < self._cfg.channel_high_period:
-            return None
+            return self._reject_setup(code, trade_date, "insufficient_volume_history", bars=len(volumes),
+                                      min_bars=self._cfg.channel_high_period)
         avg_volume = sum(volumes) / len(volumes)
 
         adx_result = self._indicator.calc_adx_sync(
             history, period=self._cfg.adx_period, slope_lookback=self._cfg.adx_slope_lookback,
         )
         if not adx_result:
-            return None
+            return self._reject_setup(code, trade_date, "adx_unavailable")
         adx = self._f(adx_result.get("adx"))
         # ADX 는 완성봉 기반이라 장중 불변 — 여기서 거르면 틱마다 재판정할 필요가 없다.
         if adx < self._cfg.adx_threshold or not adx_result.get("adx_rising"):
-            return None
+            return self._reject_setup(code, trade_date, "adx_filter", adx=adx,
+                                      min_adx=self._cfg.adx_threshold, adx_rising=bool(adx_result.get("adx_rising")))
 
         channel_low_20d = min(
             (self._f(r.get("low")) for r in channel_rows if self._f(r.get("low")) > 0), default=0.0,
@@ -116,10 +119,10 @@ class OverseasIntradayChannelBreakoutService(OverseasIntradayStrategyBase):
             "adx": adx,
         }
 
-    def _should_enter(self, setup, price, volume, now) -> bool:
+    def _entry_rejection(self, setup, price, volume, now):
         if price <= setup["channel_high"]:
-            return False
-        return self._volume_ok(setup, volume, now, multiplier=self._cfg.volume_multiplier)
+            return {"reason": "channel_not_broken", "channel_high": setup["channel_high"]}
+        return self._volume_rejection(setup, volume, now, multiplier=self._cfg.volume_multiplier)
 
     def _stop_price(self, setup, price) -> float:
         return max(setup["channel_low_20d"], price * (1 + self._cfg.hard_stop_pct / 100.0))

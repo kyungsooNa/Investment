@@ -71,6 +71,46 @@ def _task(*, now=None, operating=True, trading_day=True, early_close=False, watc
                            journal=journal)
 
 
+async def test_poll_deadline_is_measured_from_start_of_pass():
+    task = _task().task
+    clock = asyncio.get_running_loop()
+    began = []
+
+    async def tick():
+        began.append(clock.time())
+
+    async def wait(deadline):
+        raise asyncio.CancelledError
+
+    task._tick = tick
+    task._wait_for_next_poll = AsyncMock(side_effect=wait)
+    await asyncio.gather(task._loop(), return_exceptions=True)
+    task._wait_for_next_poll.assert_awaited_once_with(
+        pytest.approx(began[0] + task._check_interval_sec, abs=0.05)
+    )
+
+
+async def test_shared_poll_prioritizes_positions_and_close_window_quotes():
+    broker = MagicMock()
+    broker.get_overseas_price = AsyncMock(return_value=_price(106.0))
+    t = _task(now=_ny(15, 46), watch=("AAA", "HELD"), broker=broker,
+              price_feed=OverseasPriceFeed(broker))
+    t.vbo.EOD_EXIT = True
+    t.vbo.get_state.return_value = {"positions": {"HELD": {"exchange": "NASD"}}}
+    rsi = MagicMock()
+    rsi.EOD_EXIT = False
+    rsi.prepare_session = AsyncMock(return_value=1)
+    rsi.watch_codes.return_value = ["RSI"]
+    rsi.get_state.return_value = {}
+    rsi.prioritize_entry_quotes.return_value = True
+    rsi.on_price = AsyncMock(return_value=None)
+    t.task._strategies.append(rsi)
+
+    await t.task._tick()
+
+    assert [c.args[0] for c in broker.get_overseas_price.await_args_list] == ["HELD", "RSI", "AAA"]
+
+
 async def test_favorite_quote_is_evaluated_between_polls_and_only_once():
     now = [0.0]
     broker = MagicMock()
@@ -135,7 +175,8 @@ async def test_waiting_strategy_loop_wakes_for_favorite_quote_before_poll_deadli
         seen.set()
 
     t.vbo.on_price.side_effect = observe
-    wait_task = asyncio.create_task(t.task._wait_for_next_poll())
+    deadline = asyncio.get_running_loop().time() + t.task._check_interval_sec
+    wait_task = asyncio.create_task(t.task._wait_for_next_poll(deadline))
     try:
         now[0] = 6
         broker.get_overseas_price.return_value = _price(111.0)

@@ -59,7 +59,8 @@ class OverseasIntradayRSI2Service(OverseasIntradayStrategyBase):
         closes = [self._f(r.get("close")) for r in history]
         if len(closes) < self._cfg.min_history_days - 1 or any(
                 v <= 0 for v in closes[-self._cfg.trend_ma_period:]):
-            return None
+            return self._reject_setup(code, trade_date, "insufficient_or_invalid_history", bars=len(closes),
+                                      min_bars=self._cfg.min_history_days - 1)
         return {"closes": closes[-(self._cfg.trend_ma_period + self._cfg.rsi_period):]}
 
     def _is_close_window(self, now, trade_date: str) -> bool:
@@ -79,16 +80,21 @@ class OverseasIntradayRSI2Service(OverseasIntradayStrategyBase):
             return False
         return now >= close_t - timedelta(minutes=self._cfg.close_proxy_window_min)
 
-    def _should_enter(self, setup, price, volume, now) -> bool:
+    def prioritize_entry_quotes(self, now, trade_date: str) -> bool:
+        return self._is_close_window(now, trade_date)
+
+    def _entry_rejection(self, setup, price, volume, now):
         if not self._is_close_window(now, self._session_date or ""):
-            return False
+            return {"reason": "outside_close_window", "close_window_min": self._cfg.close_proxy_window_min}
         # 폴링가를 당일 종가로 가정해 히스토리에 붙인다.
         closes = list(setup["closes"]) + [price]
         ma = sum(closes[-self._cfg.trend_ma_period:]) / self._cfg.trend_ma_period
         if price <= ma:
-            return False
+            return {"reason": "trend_ma_not_exceeded", "trend_ma": ma}
         rsi = self._rsi(closes, self._cfg.rsi_period)
-        return rsi is not None and rsi <= self._cfg.rsi_threshold
+        if rsi is not None and rsi <= self._cfg.rsi_threshold:
+            return None
+        return {"reason": "rsi_not_oversold", "rsi": rsi, "max_rsi": self._cfg.rsi_threshold}
 
     def _held_exit_reason(self, held, price, now) -> Optional[str]:
         peak = max(self._f(held.get("peak_price")), price)

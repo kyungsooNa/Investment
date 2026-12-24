@@ -355,6 +355,7 @@ class ClientWithRetryQueue:
                     request_id=name,
                     request_category=_budget_category_for_method(name),
                     budget_limiter=self._budget_limiter,
+                    cancel_on_abandon=name == "get_overseas_price",
                     **kwargs,
                 )
                 return await future

@@ -5,6 +5,7 @@ fallback("-"), 발표처별 우선순위, 목록 HTML 의 스킵 조건, httpx �
 경로처럼 실제 보도자료가 어긋났을 때만 타는 분기를 채운다.
 """
 import zipfile
+import threading
 from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock
 
@@ -29,6 +30,25 @@ def _release(**kwargs):
                 url="https://www.customs.go.kr/a", period_label="2026년 5월")
     base.update(kwargs)
     return NationalTradeTrendRelease(**base)
+
+
+async def test_motie_attachment_extraction_runs_off_the_event_loop(monkeypatch):
+    loop_thread = threading.get_ident()
+    client = NationalTradeTrendWebClient(http_client=MagicMock())
+    content = b"%PDF worker test"
+    monkeypatch.setattr(client, "_fetch_bytes", AsyncMock(return_value=content))
+    monkeypatch.setattr(mod, "_extract_motie_pdf_attachment_url", lambda *_: "https://www.motir.go.kr/file.pdf")
+
+    def extract(pdf):
+        assert pdf == content
+        assert threading.get_ident() != loop_thread
+        return "attachment"
+
+    extractor = MagicMock(side_effect=extract)
+    monkeypatch.setattr(mod, "_extract_pdf_text", extractor)
+    assert await client._append_motie_attachment_text("body", "https://www.motir.go.kr/detail") == "body\nattachment"
+    assert await client._append_motie_attachment_text("new body", "https://www.motir.go.kr/detail") == "new body\nattachment"
+    extractor.assert_called_once_with(content)
 
 
 # --- 기간 라벨 / 숫자 파싱 ----------------------------------------------------

@@ -163,21 +163,34 @@ class ApiBudgetLimiter:
         budget = self._budget_for(actual_category)
         lane = self._lane_for(budget, priority)
         await self._wait_for_rate_slot(self._global_lane_for(priority))
-        await self._wait_for_rate_slot(lane)
-        will_wait_for_semaphore = lane.active >= lane.limit
+        pace_at_send = actual_category == "quotation_overseas"
+        if not pace_at_send:
+            await self._wait_for_rate_slot(lane)
+        will_wait_for_semaphore = lane.semaphore.locked()
         if will_wait_for_semaphore:
             semaphore_wait_start = self._monotonic()
         await lane.semaphore.acquire()
         if will_wait_for_semaphore:
             lane.semaphore_wait_total += 1
             lane.semaphore_wait_seconds_total += self._monotonic() - semaphore_wait_start
-        lane.active += 1
-        lane.acquired_total += 1
-        lane.max_observed_active = max(lane.max_observed_active, lane.active)
         try:
-            yield
+            if pace_at_send:
+                # 루프가 지연돼도 지난 슬롯을 한꺼번에 사용하지 않는다.
+                async with lane.rate_lock:
+                    wait_sec = lane.next_available_at - self._monotonic()
+                    if wait_sec > 0:
+                        lane.rate_wait_total += 1
+                        await self._sleep(wait_sec)
+                        lane.rate_wait_seconds_total += wait_sec
+                    lane.next_available_at = self._monotonic() + 1.0 / lane.rate_limit_per_sec
+            lane.active += 1
+            lane.acquired_total += 1
+            lane.max_observed_active = max(lane.max_observed_active, lane.active)
+            try:
+                yield
+            finally:
+                lane.active -= 1
         finally:
-            lane.active -= 1
             lane.semaphore.release()
 
     def snapshot(self) -> dict[str, dict]:

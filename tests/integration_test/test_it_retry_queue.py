@@ -38,6 +38,37 @@ def _business_fail() -> ResCommonResponse:
     return ResCommonResponse(rt_cd=ErrorCode.MARKET_CLOSED.value, msg1="장 마감 시간입니다.", data=None)
 
 
+async def test_expired_overseas_quote_cancels_pending_retry(test_logger):
+    from services.overseas_price_feed import OverseasPriceFeed
+
+    queue = ApiRequestQueue(test_logger)
+    backoff_started = asyncio.Event()
+    backoff_cancelled = asyncio.Event()
+
+    async def wait_for_retry(_request, _delay):
+        backoff_started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            backoff_cancelled.set()
+
+    # 통합 테스트 픽스처는 asyncio.sleep을 즉시 반환하도록 패치한다.
+    queue._delay_and_execute = wait_for_retry
+    broker = MagicMock()
+    broker.get_overseas_price = AsyncMock(return_value=_network_fail())
+    feed = OverseasPriceFeed(ClientWithRetryQueue(broker, queue), logger=test_logger)
+    feed.FETCH_TIMEOUT_SEC = 0.1
+    try:
+        quote = asyncio.create_task(feed.get_quote("AAPL"))
+        await asyncio.wait_for(backoff_started.wait(), timeout=1)
+        assert await quote is None
+        await asyncio.wait_for(backoff_cancelled.wait(), timeout=1)
+        assert queue.pending_count == 0
+        broker.get_overseas_price.assert_awaited_once()
+    finally:
+        await queue.stop()
+
+
 # ---------------------------------------------------------------------------
 # 픽스처
 # ---------------------------------------------------------------------------
