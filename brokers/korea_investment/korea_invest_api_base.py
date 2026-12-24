@@ -55,6 +55,8 @@ class KoreaInvestApiBase:
     requests.Session을 사용하여 연결 효율성을 높입니다.
     """
 
+    MAX_PAGES = 50  # 연속조회 상한 (1페이지 최소 15건: 모의 체결내역)
+
     def __init__(self, env: KoreaInvestApiEnv,
                  logger=None,
                  market_clock=None,
@@ -112,6 +114,60 @@ class KoreaInvestApiBase:
             )
         finally:
             self._pm.log_timer(f"KISApiBase.call_api({method} {key_or_path})", _t_perf)
+
+    async def _call_paged(
+        self, endpoint, *, tr_id: str, params: dict, rows_key: str, retry_count: int,
+        ctx_suffix: str = "100",
+    ) -> ResCommonResponse:
+        """연속조회로 모든 페이지의 rows_key 목록을 합쳐 돌려준다. 나머지 필드는 첫 페이지 값이다.
+
+        ctx_suffix: 연속조회 키 이름의 접미사 (국내 CTX_AREA_*100 / 해외 CTX_AREA_*200).
+
+        도중에 실패하면 일부 목록을 돌려주지 않고 전체를 실패로 처리한다. 빠진 종목·주문이
+        청산되거나 취소된 것으로 처리되면 잘못된 대사나 중복 주문으로 이어지기 때문이다.
+        """
+        custtype = (self._env.active_config or {}).get("custtype", "P")
+        first_page: Optional[ResCommonResponse] = None
+        rows: list = []
+        tr_cont = ""
+        for _ in range(self.MAX_PAGES):
+            # 헤더는 다른 계좌 API 와 공유되므로 페이지마다 다시 설정한다
+            self._headers.set_tr_id(tr_id)
+            self._headers.set_custtype(custtype)
+            page = await self.call_api(
+                "GET", endpoint, params=params, tr_cont=tr_cont,
+                # 이어 부르는 페이지는 초당 호출 제한에 걸리기 쉬워 재시도를 보장한다
+                retry_count=max(retry_count, 3) if tr_cont else retry_count,
+            )
+            if page.rt_cd != ErrorCode.SUCCESS.value:
+                return page
+
+            has_next = page.data.pop("tr_cont", "") in ("F", "M")
+            if first_page is None:
+                first_page = page
+                if not has_next:
+                    return page
+            rows.extend(page.data.get(rows_key) or [])
+            if not has_next:
+                first_page.data[rows_key] = rows
+                return first_page
+
+            next_key = str(page.data.get(f"ctx_area_nk{ctx_suffix}") or "").strip()
+            if not next_key:
+                break
+            params = {
+                **params,
+                f"CTX_AREA_FK{ctx_suffix}": str(page.data.get(f"ctx_area_fk{ctx_suffix}") or "").strip(),
+                f"CTX_AREA_NK{ctx_suffix}": next_key,
+            }
+            tr_cont = "N"
+
+        self._logger.error(f"연속조회 실패: endpoint={endpoint}, 누적 {len(rows)}건")
+        return ResCommonResponse(
+            rt_cd=ErrorCode.API_ERROR.value,
+            msg1="연속조회를 끝까지 완료하지 못했습니다.",
+            data=None,
+        )
 
     async def _call_api_impl(self,
                        method,
