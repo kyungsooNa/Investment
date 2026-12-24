@@ -11,7 +11,7 @@ from brokers.korea_investment.korea_invest_url_provider import KoreaInvestUrlPro
 from brokers.korea_investment.korea_invest_url_keys import EndpointKey
 from brokers.korea_investment.korea_invest_trid_provider import KoreaInvestTrIdProvider
 from typing import Optional
-from common.types import ResCommonResponse, Exchange
+from common.types import ErrorCode, ResCommonResponse, Exchange
 
 
 def _account_exchange_code(exchange: Exchange) -> str:
@@ -23,6 +23,8 @@ def _account_exchange_code(exchange: Exchange) -> str:
 
 
 class KoreaInvestApiAccount(KoreaInvestApiBase):
+    MAX_BALANCE_PAGES = 20  # 잔고 연속조회 상한 (1페이지 = 실전 50건 / 모의 20건)
+
     def __init__(self,
                  env: KoreaInvestApiEnv,
                  logger=None,
@@ -44,15 +46,15 @@ class KoreaInvestApiAccount(KoreaInvestApiBase):
         모의투자 또는 실전투자 계좌의 잔고를 조회하는 메서드.
         투자환경(env)에 따라 자동 분기된다.
         exchange=Exchange.NXT 인 경우 시간외단일가 파라미터(AFHR_FLPR_YN)를 "X"로 설정한다.
+
+        보유 종목이 한 페이지를 넘으면 끝까지 이어서 조회한다. 도중에 실패하면 일부 잔고를
+        돌려주지 않고 전체를 실패로 처리한다 — 빠진 종목이 청산된 것으로 처리되기 때문이다.
+        계좌 합계(output2)는 첫 페이지 값을 쓴다.
         """
         full_config = self._env.active_config
 
         is_paper = self._env.is_paper_trading  # 모의투자 여부 판단
         tr_id = self._trid_provider.account_inquire_balance()  # 모드에 따라 자동
-
-        # ✅ 요청 단위 임시 헤더 주입
-        self._headers.set_tr_id(tr_id)
-        self._headers.set_custtype(full_config['custtype'])
 
         full_account_number = full_config['stock_account_number']
         if '-' in full_account_number and len(full_account_number.split('-')[1]) == 2:
@@ -63,11 +65,49 @@ class KoreaInvestApiAccount(KoreaInvestApiBase):
 
         # NXT 거래소는 AFHR_FLPR_YN을 "X"로 설정
         afhr_flpr_yn = "X" if exchange == Exchange.NXT else "N"
-        params = Params.account_balance(cano=cano, acnt_prdt_cd=acnt_prdt_cd, afhr_flpr_yn=afhr_flpr_yn)
 
         mode_str = "모의투자" if is_paper else "실전투자"
         self._logger.info(f"{mode_str} 계좌 잔고 조회 시도...")
-        return await self.call_api('GET', EndpointKey.INQUIRE_BALANCE, params=params, retry_count=3)
+
+        first_page: Optional[ResCommonResponse] = None
+        holdings: list = []
+        ctx_fk = ctx_nk = tr_cont = ""
+        for _ in range(self.MAX_BALANCE_PAGES):
+            # 헤더는 다른 계좌 API 와 공유되므로 페이지마다 다시 설정한다
+            self._headers.set_tr_id(tr_id)
+            self._headers.set_custtype(full_config['custtype'])
+            params = Params.account_balance(
+                cano=cano, acnt_prdt_cd=acnt_prdt_cd, afhr_flpr_yn=afhr_flpr_yn,
+                ctx_area_fk100=ctx_fk, ctx_area_nk100=ctx_nk,
+            )
+            page = await self.call_api(
+                'GET', EndpointKey.INQUIRE_BALANCE, params=params, retry_count=3, tr_cont=tr_cont,
+            )
+            if page.rt_cd != ErrorCode.SUCCESS.value:
+                return page
+
+            has_next = page.data.pop("tr_cont", "") in ("F", "M")
+            if first_page is None:
+                first_page = page
+                if not has_next:
+                    return page
+            holdings.extend(page.data.get("output1") or [])
+            if not has_next:
+                first_page.data["output1"] = holdings
+                return first_page
+
+            ctx_fk = str(page.data.get("ctx_area_fk100") or "").strip()
+            ctx_nk = str(page.data.get("ctx_area_nk100") or "").strip()
+            if not ctx_nk:
+                break
+            tr_cont = "N"
+
+        self._logger.error(f"계좌 잔고 연속조회 실패: 누적 {len(holdings)}건, 연속조회키={ctx_nk!r}")
+        return ResCommonResponse(
+            rt_cd=ErrorCode.API_ERROR.value,
+            msg1="계좌 잔고 연속조회를 끝까지 완료하지 못했습니다.",
+            data=None,
+        )
 
     async def inquire_daily_ccld(
         self,
