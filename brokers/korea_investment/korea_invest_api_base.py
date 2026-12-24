@@ -98,7 +98,9 @@ class KoreaInvestApiBase:
                        data=None,
                        expect_standard_schema: bool = True,
                        retry_count=10,
-                       delay=1):
+                       delay=1,
+                       tr_cont: Optional[str] = None):
+        """tr_cont: 연속조회 요청 헤더. None 이 아니면 응답 헤더의 tr_cont 를 data["tr_cont"] 로 돌려준다."""
         # [S4 계층 타이머] HTTP 계층 총 소요 = 네트워크 RTT + 응답파싱 + 토큰갱신/재시도(백오프 대기 포함).
         # threshold 미만은 미기록(핫패스 보호). EGW00133 토큰 대기가 여기 잡힌다.
         _t_perf = self._pm.start_timer()
@@ -106,7 +108,7 @@ class KoreaInvestApiBase:
             return await self._call_api_impl(
                 method, key_or_path, params=params, data=data,
                 expect_standard_schema=expect_standard_schema,
-                retry_count=retry_count, delay=delay,
+                retry_count=retry_count, delay=delay, tr_cont=tr_cont,
             )
         finally:
             self._pm.log_timer(f"KISApiBase.call_api({method} {key_or_path})", _t_perf)
@@ -118,14 +120,16 @@ class KoreaInvestApiBase:
                        data=None,
                        expect_standard_schema: bool = True,
                        retry_count=10,
-                       delay=1):
+                       delay=1,
+                       tr_cont: Optional[str] = None):
         url = self.url(key_or_path)
 
         for attempt in range(1, retry_count + 1):
             try:
                 self._logger.debug(f"API 호출 시도 {attempt}/{retry_count} - {method} {url}")
 
-                response = await self._execute_request(method, url, params, data)
+                request_kwargs = {"tr_cont": tr_cont} if tr_cont else {}
+                response = await self._execute_request(method, url, params, data, **request_kwargs)
 
                 # 네트워크 에러 시 ResCommonResponse가 반환될 수 있음 → 바로 리턴
                 if isinstance(response, ResCommonResponse):
@@ -133,6 +137,8 @@ class KoreaInvestApiBase:
 
                 # 예외 기반 처리: 성공 시 dict 반환, 실패 시 예외 발생
                 result_data = await self._handle_response(response, expect_standard_schema)
+                if tr_cont is not None:
+                    result_data = {**result_data, "tr_cont": response.headers.get("tr_cont", "")}
 
                 return ResCommonResponse(
                     rt_cd=ErrorCode.SUCCESS.value,
@@ -227,7 +233,7 @@ class KoreaInvestApiBase:
         else:
             self._logger.error(f"예상치 못한 예외 발생: {e}", exc_info=True)
 
-    async def _execute_request(self, method, url, params, data):
+    async def _execute_request(self, method, url, params, data, tr_cont: str = ""):
         loop = asyncio.get_running_loop()
         response = None
         token_refreshed = False  # ✅ 토큰 재발급 여부 플래그
@@ -250,6 +256,8 @@ class KoreaInvestApiBase:
 
             request_headers.set_auth_bearer(access_token)
             headers = request_headers.build()
+            if tr_cont:
+                headers["tr_cont"] = tr_cont
             logged_headers = self._redact_headers(headers)
             # self._log_headers()
 
