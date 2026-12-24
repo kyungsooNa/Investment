@@ -6,6 +6,9 @@ fixture 는 공식 response_example 의 표기를 그대로 쓴다(0 좌측패�
 """
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
+import pytest
+
 from brokers.kiwoom.kiwoom_account_api import KiwoomAccountApi
 from common.types import ErrorCode, Exchange, ResCommonResponse
 
@@ -18,7 +21,7 @@ def _make_api(responses):
 
     api = KiwoomAccountApi(env, logger=MagicMock())
 
-    async def fake_call(method, path, *, api_id, params=None, data=None):
+    async def fake_call(method, path, *, api_id, params=None, data=None, next_key=None):
         return responses[api_id]
 
     api.call_api = AsyncMock(side_effect=fake_call)
@@ -167,3 +170,115 @@ class TestFailureHandling:
         summary = result.data["output2"][0]
         assert "dnca_tot_amt" not in summary
         assert summary["tot_evlu_amt"] == "25789890"
+
+
+def _balance_page(codes, *, cont_yn="N", next_key="", total="000000000001000", status=200):
+    return httpx.Response(
+        status,
+        headers={"cont-yn": cont_yn, "next-key": next_key},
+        json={
+            "tot_evlt_amt": total,
+            "acnt_evlt_remn_indv_tot": [{"stk_cd": f"A{c}", "rmnd_qty": "000000000000001"} for c in codes],
+            "return_code": 0,
+        },
+        request=httpx.Request("POST", "http://test"),
+    )
+
+
+def _http_api(pages):
+    """HTTP 세션만 대체해 헤더 송수신까지 실제 경로로 검증한다. 예수금은 항상 성공한다."""
+    env = MagicMock()
+    env.get_base_url.return_value = "https://mockapi.kiwoom.com"
+    env.get_access_token = AsyncMock(return_value="tok")
+    pages = iter(pages)
+
+    async def _post(url, headers, json):
+        if headers["api-id"] == "kt00001":
+            return httpx.Response(200, json=_KT00001, request=httpx.Request("POST", url))
+        return next(pages)
+
+    session = MagicMock(post=AsyncMock(side_effect=_post))
+    return KiwoomAccountApi(env, logger=MagicMock(), async_client=session)
+
+
+def _balance_calls(api):
+    return [
+        c.kwargs for c in api._async_session.post.await_args_list
+        if c.kwargs["headers"]["api-id"] == "kt00018"
+    ]
+
+
+@pytest.fixture
+def no_page_retry_delay(monkeypatch):
+    monkeypatch.setattr(KiwoomAccountApi, "PAGE_RETRY_DELAY_SEC", 0, raising=False)
+
+
+@pytest.mark.usefixtures("no_page_retry_delay")
+class TestContinuation:
+    async def test_follows_continuation_pages(self):
+        api = _http_api([
+            _balance_page(["000001", "000002"], cont_yn="Y", next_key="K1"),
+            _balance_page(["000003"], cont_yn="Y", next_key="K2"),
+            _balance_page(["000004"], total="000000000000009"),
+        ])
+
+        result = await api.get_account_balance()
+
+        assert result.rt_cd == ErrorCode.SUCCESS.value
+        assert [r["pdno"] for r in result.data["output1"]] == ["000001", "000002", "000003", "000004"]
+        # 계좌 합계는 첫 페이지 값을 쓴다
+        assert result.data["output2"][0]["tot_evlu_amt"] == "1000"
+        calls = _balance_calls(api)
+        assert [(c["headers"].get("cont-yn"), c["headers"].get("next-key")) for c in calls] == [
+            (None, None), ("Y", "K1"), ("Y", "K2"),
+        ]
+        assert calls[0]["json"] == calls[1]["json"] == calls[2]["json"]
+
+    async def test_single_page_requests_once(self):
+        api = _http_api([_balance_page(["000001"])])
+
+        result = await api.get_account_balance()
+
+        assert len(result.data["output1"]) == 1
+        assert len(_balance_calls(api)) == 1
+
+    async def test_retries_continuation_page(self):
+        """이어 부르는 페이지는 초당 호출 제한에 걸리기 쉬워 재시도한다."""
+        api = _http_api([
+            _balance_page(["000001"], cont_yn="Y", next_key="K1"),
+            _balance_page([], status=429),
+            _balance_page(["000002"]),
+        ])
+
+        result = await api.get_account_balance()
+
+        assert [r["pdno"] for r in result.data["output1"]] == ["000001", "000002"]
+
+    async def test_fails_as_a_whole_when_a_later_page_keeps_failing(self):
+        """일부만 담긴 잔고를 성공으로 돌려주면 나머지 종목이 청산된 것으로 처리된다."""
+        api = _http_api([
+            _balance_page(["000001"], cont_yn="Y", next_key="K1"),
+            *[_balance_page([], status=429) for _ in range(3)],
+        ])
+
+        result = await api.get_account_balance()
+
+        assert result.rt_cd != ErrorCode.SUCCESS.value
+        assert result.data is None
+
+    async def test_fails_when_next_key_is_missing(self):
+        api = _http_api([_balance_page(["000001"], cont_yn="Y")])
+
+        result = await api.get_account_balance()
+
+        assert result.rt_cd != ErrorCode.SUCCESS.value
+
+    async def test_stops_at_page_limit(self):
+        api = _http_api(
+            _balance_page(["000001"], cont_yn="Y", next_key="SAME") for _ in range(1000)
+        )
+
+        result = await api.get_account_balance()
+
+        assert result.rt_cd != ErrorCode.SUCCESS.value
+        assert len(_balance_calls(api)) == KiwoomAccountApi.MAX_PAGES

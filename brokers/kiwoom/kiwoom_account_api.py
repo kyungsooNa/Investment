@@ -12,6 +12,7 @@ kt00018(계좌평가잔고내역) + kt00001(예수금상세현황)을 합쳐 KIS
 계좌번호는 body 로 넘기지 않는다 — 키움은 토큰(appkey)에 계좌가 묶여 있어
 KIS 처럼 `CANO`/`ACNT_PRDT_CD` 를 실어 보낼 자리가 없다.
 """
+import asyncio
 import re
 
 from brokers.kiwoom.kiwoom_api_base import KiwoomApiBase
@@ -74,8 +75,50 @@ def _strip_code_prefix(code) -> str:
 class KiwoomAccountApi(KiwoomApiBase):
     """키움 계좌 조회 API."""
 
+    MAX_PAGES = 50  # 잔고 연속조회 상한
+    PAGE_ATTEMPTS = 3  # 이어 부르는 페이지의 최대 시도 횟수 (초당 호출 제한 대비)
+    PAGE_RETRY_DELAY_SEC = 1.0
+
     async def _call(self, api_id: str, body: dict) -> ResCommonResponse:
         return await self.call_api("POST", path_for(api_id), api_id=api_id, data=body)
+
+    async def _call_balance(self, body: dict) -> ResCommonResponse:
+        """잔고를 끝까지 이어서 조회한다. 계좌 합계는 첫 페이지 값을 쓴다.
+
+        도중에 실패하면 일부 잔고를 돌려주지 않고 전체를 실패로 처리한다 — 빠진 종목이
+        청산된 것으로 처리되기 때문이다.
+        """
+        api_id = KiwoomApiId.ACCOUNT_BALANCE
+        first_page = None
+        rows: list = []
+        next_key = ""
+        for _ in range(self.MAX_PAGES):
+            for attempt in range(1, self.PAGE_ATTEMPTS + 1):
+                page = await self.call_api(
+                    "POST", path_for(api_id), api_id=api_id, data=body, next_key=next_key,
+                )
+                if page.rt_cd == ErrorCode.SUCCESS.value:
+                    break
+                if not next_key or attempt == self.PAGE_ATTEMPTS:
+                    return page
+                await asyncio.sleep(self.PAGE_RETRY_DELAY_SEC)
+
+            has_next = page.data.pop("cont_yn", "") == "Y"
+            next_key = str(page.data.pop("next_key", "") or "").strip()
+            first_page = first_page or page
+            rows.extend(page.data.get(_HOLDINGS_KEY) or [])
+            if not has_next:
+                first_page.data[_HOLDINGS_KEY] = rows
+                return first_page
+            if not next_key:
+                break
+
+        self._logger.error(f"키움 잔고 연속조회 실패: 누적 {len(rows)}건")
+        return ResCommonResponse(
+            rt_cd=ErrorCode.API_ERROR.value,
+            msg1="키움 잔고 연속조회를 끝까지 완료하지 못했습니다.",
+            data=None,
+        )
 
     def _to_holdings(self, rows) -> list:
         holdings = []
@@ -99,7 +142,7 @@ class KiwoomAccountApi(KiwoomApiBase):
 
     async def get_account_balance(self, exchange: Exchange = Exchange.KRX) -> ResCommonResponse:
         """보유 종목 + 계좌 합계 + 예수금을 KIS 계약 형태로 반환한다."""
-        balance = await self._call(KiwoomApiId.ACCOUNT_BALANCE, {
+        balance = await self._call_balance({
             "qry_tp": "1",  # 1:합산
             "dmst_stex_tp": _EXCHANGE_CODE.get(exchange, "KRX"),
         })
