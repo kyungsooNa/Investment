@@ -2,8 +2,8 @@
 
 미국장은 웹소켓/분봉이 없어 REST 폴링이 유일한 장중 틱 소스다. 폴링 패스는
 `OverseasIntradayTask` 가 심볼당 1회만 돌려 여러 전략에 fan-out 하며, 각 전략은
-본 베이스를 상속해 **세션 상수 산출(`_build_setup`)과 진입 판정(`_should_enter`)
-두 가지만** 구현한다. 감시목록·포지션·주문·청산·마켓타이밍 게이트·사이징은
+본 베이스를 상속해 세션 상수 산출(`_build_setup`)과 진입 조건 판정(`_entry_rejection`)을
+구현한다. 감시목록·포지션·주문·청산·마켓타이밍 게이트·사이징은
 전 전략이 동일하므로 여기서 한 번만 다룬다.
 
 장중 판정에 필요한 당일 값(고/저/현재종가/누적거래량)은 해외 일봉 엔드포인트가
@@ -90,6 +90,7 @@ class OverseasIntradayStrategyBase:
         self._restored_date: Optional[str] = None
         self._empty_attempt_date: Optional[str] = None
         self._empty_attempts = 0
+        self._filter_reasons: Dict[Tuple[str, str], Tuple[str, str]] = {}
 
     @classmethod
     def default_state_file(cls, root: str = "data") -> str:
@@ -112,11 +113,25 @@ class OverseasIntradayStrategyBase:
         """
         raise NotImplementedError
 
-    def _should_enter(
+    def _entry_rejection(
         self, setup: Dict[str, Any], price: float, volume: Optional[float], now,
-    ) -> bool:
-        """폴링 틱으로 진입 조건을 판정한다."""
+    ) -> Optional[Dict[str, Any]]:
+        """진입을 막는 첫 조건과 관측값을 반환한다. None이면 신호 조건 충족."""
         raise NotImplementedError
+
+    def _log_filter(self, stage: str, code: str, trade_date: str, reason: str, **metrics) -> None:
+        key = (stage, code)
+        state = (trade_date, reason)
+        if self._filter_reasons.get(key) == state:
+            return
+        self._filter_reasons[key] = state
+        self._logger.info({
+            "event": f"{self.EVENT_PREFIX}_{stage}_filtered", "strategy": self.STRATEGY_NAME,
+            "trade_date": trade_date, "code": code, "reason": reason, **metrics,
+        })
+
+    def _reject_setup(self, code: str, trade_date: str, reason: str, **metrics) -> None:
+        self._log_filter("setup", code, trade_date, reason, **metrics)
 
     def _stop_price(self, setup: Dict[str, Any], price: float) -> float:
         raise NotImplementedError
@@ -336,6 +351,7 @@ class OverseasIntradayStrategyBase:
                                   "strategy": self.STRATEGY_NAME, "code": code, "error": str(e)})
             return None
         if not resp or resp.rt_cd != ErrorCode.SUCCESS.value or not resp.data:
+            self._reject_setup(code, trade_date, "daily_data_unavailable")
             return None
         history, today_bar = self._split_today(resp.data, trade_date)
         try:
@@ -345,6 +361,7 @@ class OverseasIntradayStrategyBase:
                                   "strategy": self.STRATEGY_NAME, "code": code, "error": str(e)})
             return None
         if setup is not None:
+            self._filter_reasons.pop(("setup", code), None)
             self._seed_session_range(setup, today_bar)
         return setup
 
@@ -398,6 +415,10 @@ class OverseasIntradayStrategyBase:
         codes.extend(code for code in self._positions if code not in self._watch)
         return codes
 
+    def prioritize_entry_quotes(self, now, trade_date: str) -> bool:
+        """짧은 진입 시간 창을 사용하는 전략만 우선 조회를 요청한다."""
+        return False
+
     def get_state(self) -> Dict[str, Any]:
         return {
             "strategy": self.STRATEGY_NAME,
@@ -423,6 +444,8 @@ class OverseasIntradayStrategyBase:
 
         held = self._positions.get(code)
         if held is not None:
+            if setup is not None and code not in self._entered_today:
+                self._log_filter("entry", code, self._session_date or "", "already_held")
             held["last_price"] = px
             if held.get("pending_fill") and not await self._settle_pending_fill(
                     code, held, closing=False):
@@ -438,17 +461,24 @@ class OverseasIntradayStrategyBase:
                 return await self._exit(code, px, reason=reason)
             return None
 
-        if setup is None or code in self._entered_today:
+        if setup is None:
+            return None
+        if code in self._entered_today:
+            self._log_filter("entry", code, self._session_date or "", "already_entered_today")
             return None
         now = self._clock.get_current_kst_time() if self._clock is not None else None
-        if not self._should_enter(setup, px, volume, now):
+        rejection = self._entry_rejection(setup, px, volume, now)
+        if rejection is not None:
+            self._log_filter("entry", code, self._session_date or "", price=px, volume=volume, **rejection)
             return None
+        self._filter_reasons.pop(("entry", code), None)
         if not await self._is_regime_ok(code):
             return None
         if len(self._positions) >= self._max_positions:
             self._logger.info({"event": f"{self.EVENT_PREFIX}_entry_blocked",
                                "strategy": self.STRATEGY_NAME, "code": code,
-                               "reason": "max_positions", "max_positions": self._max_positions})
+                               "trade_date": self._session_date, "reason": "max_positions",
+                               "max_positions": self._max_positions, "price": px})
             return None
         return await self._enter(code, px, setup)
 
@@ -466,7 +496,7 @@ class OverseasIntradayStrategyBase:
             return True
         self._logger.info({
             "event": f"{self.EVENT_PREFIX}_entry_blocked", "strategy": self.STRATEGY_NAME,
-            "code": code, "reason": "market_timing", "regime": snap.regime_label,
+            "code": code, "trade_date": self._session_date, "reason": "market_timing", "regime": snap.regime_label,
             "fail_detail": snap.fail_detail,
         })
         return False
@@ -479,6 +509,7 @@ class OverseasIntradayStrategyBase:
         stop_price = self._stop_price(setup, price)
         qty = self._resolve_qty(price, stop_price=stop_price)
         if qty <= 0:
+            self._log_filter("order", code, self._session_date or "", "zero_quantity", price=price)
             return None
         signal = {
             "strategy": self.STRATEGY_NAME,
@@ -723,12 +754,12 @@ class OverseasIntradayStrategyBase:
 
     # ── 보조 ────────────────────────────────────────────────────────────
 
-    def _volume_ok(self, setup: Dict[str, Any], volume: Optional[float], now,
-                   *, multiplier: float) -> bool:
+    def _volume_rejection(self, setup: Dict[str, Any], volume: Optional[float], now,
+                          *, multiplier: float) -> Optional[Dict[str, Any]]:
         """환산 거래량 + 오전 실거래량 하한 판정. 재료가 없으면 진입하지 않는다."""
         if volume is None or self._session is None or now is None:
-            return False
-        return self._session.passes(
+            return {"reason": "volume_or_session_unavailable"}
+        return self._session.rejection(
             actual_volume=volume,
             avg_volume=setup.get("avg_volume", 0.0),
             base_multiplier=multiplier,

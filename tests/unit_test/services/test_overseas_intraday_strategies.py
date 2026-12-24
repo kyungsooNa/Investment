@@ -157,6 +157,36 @@ async def test_bgu_watches_only_gapped_symbols():
     assert await weak.service.prepare_session(TRADE_DATE) == 0
 
 
+async def test_bgu_reuses_valid_open_rejections_and_retries_missing_today_bar():
+    s = _build(OverseasIntradayBuyableGapUpService, _bgu_rows(gap_pct=1.0))
+    s.service._candidate_service.get_candidates.return_value = [{"code": "AAA"}, {"code": "BBB"}]
+    s.sqs.get_recent_daily_ohlcv.side_effect = [
+        _ok(_bgu_rows(gap_pct=1.0)), _ok(_bgu_rows()[:-1]), _ok(_bgu_rows()),
+    ]
+    assert await s.service.prepare_session(TRADE_DATE) == 0
+    assert await s.service.prepare_session(TRADE_DATE) == 1
+    assert s.service.watch_codes() == ["BBB"]
+    assert [c.args[0] for c in s.sqs.get_recent_daily_ohlcv.await_args_list] == ["AAA", "BBB", "BBB"]
+    events = [c.args[0] for c in s.service._logger.info.call_args_list]
+    assert any(e.get("reason") == "gap_below_minimum" and e["code"] == "AAA" for e in events)
+
+
+async def test_bgu_logs_distinct_entry_reasons_with_observations_and_thresholds():
+    s = _build(OverseasIntradayBuyableGapUpService, _bgu_rows(), now=_at(10, 0))
+    await s.service.prepare_session(TRADE_DATE)
+    await s.service.on_price("AAA", 104.0, volume=250_000)
+    await s.service.on_price("AAA", 105.0, volume=250_000)
+    await s.service.on_price("AAA", 107.0, volume=250_000)
+
+    events = [c.args[0] for c in s.service._logger.info.call_args_list
+              if c.args[0].get("event") == "overseas_intraday_bgu_entry_filtered"]
+    assert [e["reason"] for e in events] == ["below_open", "actual_volume_below_minimum"]
+    assert events[1]["volume"] == 250_000
+    assert events[1]["min_actual_volume"] == 500_000
+    assert events[1]["trade_date"] == TRADE_DATE
+    s.orders.place_entry.assert_not_awaited()
+
+
 @pytest.mark.asyncio
 async def test_bgu_requires_today_bar_for_open():
     """당일 봉이 없으면 시가 미확정 — 추정으로 갭을 계산하지 않는다."""

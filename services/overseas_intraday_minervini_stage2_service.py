@@ -78,16 +78,18 @@ class OverseasIntradayMinerviniStage2Service(OverseasIntradayStrategyBase):
     ) -> Optional[Dict[str, Any]]:
         minimum = 200 + self._cfg.transition_lookback_days
         if self._stage_service is None or len(history) < minimum:
-            return None
+            return self._reject_setup(code, trade_date, "stage_service_or_history_unavailable",
+                                      bars=len(history), min_bars=minimum)
 
         closes = [self._f(row.get("close")) for row in history]
         lows = [self._f(row.get("low")) for row in history]
         if any(value <= 0 for value in closes) or any(value <= 0 for value in lows):
-            return None
+            return self._reject_setup(code, trade_date, "invalid_price_history")
 
         stages = self._stage_service.classify_stage_series(closes, lows, rs_rating=0)
         if not self._has_recent_stage2_transition(stages):
-            return None
+            return self._reject_setup(code, trade_date, "no_recent_stage2_transition",
+                                      lookback_days=self._cfg.transition_lookback_days)
 
         recent = history[-self._cfg.breakout_lookback_days:]
         pivot = max((self._f(row.get("high")) for row in recent), default=0.0)
@@ -95,7 +97,9 @@ class OverseasIntradayMinerviniStage2Service(OverseasIntradayStrategyBase):
             self._f(row.get("close")) * self._f(row.get("volume")) for row in recent
         ) / len(recent)
         if pivot <= 0 or avg_trading_value < self._cfg.min_avg_trading_value_usd:
-            return None
+            return self._reject_setup(code, trade_date, "invalid_pivot_or_low_liquidity", pivot=pivot,
+                                      avg_trading_value_usd=avg_trading_value,
+                                      min_avg_trading_value_usd=self._cfg.min_avg_trading_value_usd)
 
         return {
             "pivot": pivot,
@@ -108,15 +112,21 @@ class OverseasIntradayMinerviniStage2Service(OverseasIntradayStrategyBase):
             return False
         return any(stage != 2 for stage in stages[-(lookback + 1):-1])
 
-    def _should_enter(self, setup, price, volume, now) -> bool:
+    def _entry_rejection(self, setup, price, volume, now):
         pivot = setup["pivot"]
-        if price <= pivot or price > pivot * (1 + self._cfg.max_breakout_extension_pct / 100.0):
-            return False
+        if price <= pivot:
+            return {"reason": "pivot_not_broken", "pivot": pivot}
+        max_entry = pivot * (1 + self._cfg.max_breakout_extension_pct / 100.0)
+        if price > max_entry:
+            return {"reason": "above_max_entry", "max_entry": max_entry}
         if volume is None or volume <= 0:
-            return False
+            return {"reason": "volume_unavailable"}
         trading_value = price * volume
         setup["intraday_trading_value_usd"] = trading_value
-        return trading_value >= self._cfg.min_intraday_trading_value_usd
+        if trading_value >= self._cfg.min_intraday_trading_value_usd:
+            return None
+        return {"reason": "trading_value_below_minimum", "trading_value_usd": trading_value,
+                "min_trading_value_usd": self._cfg.min_intraday_trading_value_usd}
 
     async def on_price(self, code: str, price: float, volume: Optional[float] = None):
         held = self._positions.get(code)

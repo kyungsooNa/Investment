@@ -145,6 +145,36 @@ async def test_rate_limiter_reserves_future_slots_without_busy_loop():
     assert sleeps == [0.5, 1.0]
 
 
+async def test_overseas_rate_slots_remain_spaced_after_a_delayed_wakeup():
+    now = 100.0
+    release = asyncio.Event()
+    sleeping = asyncio.Event()
+    sent = []
+
+    async def sleep(seconds):
+        nonlocal now
+        if not release.is_set():
+            sleeping.set()
+            await release.wait()
+        else:
+            now += seconds
+
+    limiter = ApiBudgetLimiter(paper_trading=True, global_rate_limit_per_sec=float("inf"),
+                               monotonic=lambda: now, sleep=sleep)
+
+    async def send():
+        async with limiter.acquire("quotation_overseas"):
+            sent.append(now)
+
+    await send()
+    pending = asyncio.gather(send(), send())
+    await sleeping.wait()
+    now = 125.0
+    release.set()
+    await pending
+    assert sent == [100.0, 125.0, 126.0]
+
+
 async def test_rate_limiter_snapshot_tracks_preemptive_throttle_waits():
     sleeps = []
     now = 100.0

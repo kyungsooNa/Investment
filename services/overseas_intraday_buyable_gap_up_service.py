@@ -33,24 +33,34 @@ class OverseasIntradayBuyableGapUpService(OverseasIntradayStrategyBase):
                  **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self._cfg = config or OverseasIntradayBuyableGapUpConfig()
+        self._gap_rejected: Dict[str, str] = {}
+
+    async def _prepare_one(self, code, trade_date, exchange):
+        # 유효한 시가로 갭 미달을 확인한 종목은 같은 세션에 다시 조회하지 않는다.
+        if self._gap_rejected.get(code) == trade_date:
+            return None
+        return await super()._prepare_one(code, trade_date, exchange)
 
     def _build_setup(self, code, history, today_bar, trade_date) -> Optional[Dict[str, Any]]:
         # 당일 봉이 없으면 시가를 알 수 없다 — 추정 시가로 갭을 계산하지 않는다(fail-closed).
         if not today_bar or not history:
-            return None
+            return self._reject_setup(code, trade_date, "missing_open_or_history")
         open_ = self._f(today_bar.get("open"))
         prev_close = self._f(history[-1].get("close"))
         if open_ <= 0 or prev_close <= 0:
-            return None
+            return self._reject_setup(code, trade_date, "invalid_open_or_prev_close")
 
         gap_pct = (open_ - prev_close) / prev_close * 100.0
         if gap_pct < self._cfg.bgu_gap_pct:
-            return None
+            self._gap_rejected[code] = trade_date
+            return self._reject_setup(code, trade_date, "gap_below_minimum", gap_pct=gap_pct,
+                                      min_gap_pct=self._cfg.bgu_gap_pct)
 
         period = min(self._cfg.bgu_avg_volume_period, len(history))
         volumes = [self._f(r.get("volume")) for r in history[-period:] if self._f(r.get("volume")) > 0]
         if len(volumes) < self._cfg.bgu_min_avg_volume_count:
-            return None
+            return self._reject_setup(code, trade_date, "insufficient_volume_history",
+                                      bars=len(volumes), min_bars=self._cfg.bgu_min_avg_volume_count)
 
         return {
             "open": open_,
@@ -59,10 +69,10 @@ class OverseasIntradayBuyableGapUpService(OverseasIntradayStrategyBase):
             "avg_volume": sum(volumes) / len(volumes),
         }
 
-    def _should_enter(self, setup, price, volume, now) -> bool:
+    def _entry_rejection(self, setup, price, volume, now):
         if price < setup["open"]:  # 갭을 메우는 음봉이면 진입하지 않는다
-            return False
-        return self._volume_ok(setup, volume, now, multiplier=self._cfg.bgu_volume_multiplier)
+            return {"reason": "below_open", "open": setup["open"]}
+        return self._volume_rejection(setup, volume, now, multiplier=self._cfg.bgu_volume_multiplier)
 
     def _stop_price(self, setup, price) -> float:
         session_low = setup.get("session_low")

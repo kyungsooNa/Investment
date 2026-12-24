@@ -128,16 +128,26 @@ class USSessionVolumeService:
         self, *, actual_volume, avg_volume, base_multiplier: float, now, trade_date: str,
     ) -> bool:
         """환산 거래량과 실거래량 하한을 한 번에 판정한다."""
+        return self.rejection(actual_volume=actual_volume, avg_volume=avg_volume,
+                              base_multiplier=base_multiplier, now=now, trade_date=trade_date) is None
+
+    def rejection(
+        self, *, actual_volume, avg_volume, base_multiplier: float, now, trade_date: str,
+    ) -> Optional[dict]:
         avg = self._f(avg_volume)
         if avg <= 0:
-            return False
+            return {"reason": "average_volume_unavailable"}
         hurdle = self.volume_hurdle(
             avg_volume=avg, base_multiplier=base_multiplier, now=now, trade_date=trade_date,
         )
         actual = self._f(actual_volume)
         if hurdle.min_actual_volume is not None and actual < hurdle.min_actual_volume:
-            return False
-        return self.project_volume(actual, now, trade_date) >= hurdle.threshold
+            return {"reason": "actual_volume_below_minimum", "min_actual_volume": hurdle.min_actual_volume}
+        projected = self.project_volume(actual, now, trade_date)
+        if not projected >= hurdle.threshold:
+            return {"reason": "projected_volume_below_minimum", "projected_volume": projected,
+                    "min_projected_volume": hurdle.threshold}
+        return None
 
     @staticmethod
     def _f(x) -> float:

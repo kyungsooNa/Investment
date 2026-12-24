@@ -82,6 +82,8 @@ class OverseasIntradayTask(SchedulableTask):
         self._prepared_strategies = 0
         self._total_strategies = len(self._strategies)
         self._preparing_strategy: Optional[str] = None
+        self._last_poll_duration_sec: Optional[float] = None
+        self._poll_overruns = 0
 
     @property
     def task_name(self) -> str:
@@ -106,6 +108,8 @@ class OverseasIntradayTask(SchedulableTask):
             "prepared_strategies": self._prepared_strategies,
             "total_strategies": self._total_strategies,
             "preparing_strategy": self._preparing_strategy,
+            "last_poll_duration_sec": self._last_poll_duration_sec,
+            "poll_overruns": self._poll_overruns,
             "shared_price_feed": self._price_feed is not None,
             # 폴링 루프는 패스 사이에 IDLE 로 돌아오므로 `running` 만 보면 가동 중인
             # 태스크와 아예 기동되지 않은 태스크가 똑같이 보인다.
@@ -143,28 +147,40 @@ class OverseasIntradayTask(SchedulableTask):
             self._state = TaskState.IDLE
 
     async def _loop(self) -> None:
+        loop = asyncio.get_running_loop()
         while True:
+            started = loop.time()
+            deadline = started + self._check_interval_sec
             try:
                 if self._state != TaskState.SUSPENDED:
                     self._state = TaskState.RUNNING
                     await self._tick()
+                    duration = loop.time() - started
+                    self._last_poll_duration_sec = round(duration, 3)
+                    if duration > self._check_interval_sec:
+                        self._poll_overruns += 1
+                        self._logger.info({"event": "overseas_intraday_poll_overrun",
+                                           "trade_date": self._session_date,
+                                           "duration_sec": self._last_poll_duration_sec,
+                                           "interval_sec": self._check_interval_sec,
+                                           "watch": self._watch_count})
                     if self._state == TaskState.RUNNING:
                         self._state = TaskState.IDLE
             except asyncio.CancelledError:
                 break
             except Exception as exc:
                 self._logger.error("%s: loop error — %s", self.task_name, exc, exc_info=True)
-            await self._wait_for_next_poll()
+            await self._wait_for_next_poll(deadline)
 
-    async def _wait_for_next_poll(self) -> None:
+    async def _wait_for_next_poll(self, deadline: float) -> None:
+        loop = asyncio.get_running_loop()
         if self._price_feed is None:
-            await asyncio.sleep(self._check_interval_sec)
+            await asyncio.sleep(max(0.0, deadline - loop.time()))
             return
         # 관심종목 틱에 즉시 응답하면서도 원래 폴링 주기는 유지한다.
-        deadline = asyncio.get_running_loop().time() + self._check_interval_sec
         while True:
             await self._drain_shared_quotes()
-            remaining = deadline - asyncio.get_running_loop().time()
+            remaining = deadline - loop.time()
             if remaining <= 0:
                 return
             try:
@@ -224,6 +240,7 @@ class OverseasIntradayTask(SchedulableTask):
             self._ohlcv_cache.clear()
         watchers: dict[str, list] = {}
         shared_watchers: dict[tuple[str, str], list] = {}
+        quote_priorities: dict[tuple[str, str], int] = {}
         if self._price_feed is not None:
             if self._session_date != today:
                 self._last_shared_sequence.clear()
@@ -240,7 +257,7 @@ class OverseasIntradayTask(SchedulableTask):
             self._prepared_strategies += 1
             codes = svc.watch_codes()
             if self._price_feed is not None:
-                self._register_shared_watchers(shared_watchers, svc, codes, today)
+                self._register_shared_watchers(shared_watchers, quote_priorities, svc, codes, today)
                 # 지난 패스의 감시 목록은 계속 사용한다. 신규 목록은 비교 전략까지
                 # 준비된 뒤 한 번에 교체해 같은 틱을 받도록 한다.
                 await self._drain_shared_quotes()
@@ -266,7 +283,7 @@ class OverseasIntradayTask(SchedulableTask):
             )
 
         if self._price_feed is not None:
-            for code, exchange in self._shared_watchers:
+            for code, exchange in sorted(self._shared_watchers, key=quote_priorities.__getitem__):
                 quote = await self._price_feed.get_quote(code, exchange)
                 if quote is not None:
                     await self._dispatch_shared_quote(quote)
@@ -286,12 +303,16 @@ class OverseasIntradayTask(SchedulableTask):
         if self._fx_service is not None:
             await self._fx_service.get_rate()
 
-    def _register_shared_watchers(self, watchers, svc, codes, today: str) -> None:
+    def _register_shared_watchers(self, watchers, priorities, svc, codes, today: str) -> None:
         state = svc.get_state()
         if not isinstance(state, dict):
             state = {}
         positions = state.get("positions") or {}
         watch = state.get("watch") or {}
+        prioritize = getattr(svc, "prioritize_entry_quotes", None)
+        entry_priority = 2
+        if prioritize is not None and prioritize(self._market_clock.get_current_kst_time(), today) is True:
+            entry_priority = 1
         for code in codes:
             if state.get("session_date", today) != today and code not in positions:
                 continue
@@ -299,6 +320,8 @@ class OverseasIntradayTask(SchedulableTask):
             exchange = details.get("exchange", "NASD")
             key = (code, str(getattr(exchange, "value", exchange)).upper())
             watchers.setdefault(key, []).append(svc)
+            priority = 0 if code in positions else entry_priority
+            priorities[key] = min(priority, priorities.get(key, priority))
 
     def _queue_favorite_quote(self, quote: OverseasQuote) -> None:
         """관심종목 루프는 주문을 실행하지 않고 최신 스냅샷을 전달한다."""

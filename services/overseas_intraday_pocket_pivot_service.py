@@ -38,10 +38,10 @@ class OverseasIntradayPocketPivotService(OverseasIntradayStrategyBase):
     def _build_setup(self, code, history, today_bar, trade_date) -> Optional[Dict[str, Any]]:
         closes = [self._f(r.get("close")) for r in history if self._f(r.get("close")) > 0]
         if len(closes) < 10 or not history:
-            return None
+            return self._reject_setup(code, trade_date, "insufficient_history", bars=len(closes), min_bars=10)
         prev_close = self._f(history[-1].get("close"))
         if prev_close <= 0:
-            return None
+            return self._reject_setup(code, trade_date, "invalid_prev_close")
 
         recent = history[-self._cfg.pp_down_day_lookback:]
         down_day_volumes = [
@@ -49,7 +49,7 @@ class OverseasIntradayPocketPivotService(OverseasIntradayStrategyBase):
             if self._f(r.get("close")) < self._f(r.get("open")) and self._f(r.get("volume")) > 0
         ]
         if not down_day_volumes:
-            return None
+            return self._reject_setup(code, trade_date, "down_day_volume_unavailable")
 
         return {
             "prev_close": prev_close,
@@ -72,18 +72,23 @@ class OverseasIntradayPocketPivotService(OverseasIntradayStrategyBase):
                 return name, ma
         return "", 0.0
 
-    def _should_enter(self, setup, price, volume, now) -> bool:
+    def _entry_rejection(self, setup, price, volume, now):
         if price <= setup["prev_close"]:
-            return False
+            return {"reason": "prev_close_not_exceeded", "prev_close": setup["prev_close"]}
         name, ma = self._find_supporting_ma(price, setup)
         if not name:
-            return False
-        if self._relative_position(setup, price) < self._cfg.pp_min_candle_relative_pos:
-            return False
+            return {"reason": "outside_ma_proximity", "ma_10d": setup["ma_10d"],
+                    "ma_20d": setup["ma_20d"], "ma_50d": setup["ma_50d"],
+                    "min_deviation_pct": self._cfg.pp_ma_proximity_lower_pct,
+                    "max_deviation_pct": self._cfg.pp_ma_proximity_upper_pct}
+        position = self._relative_position(setup, price)
+        if position < self._cfg.pp_min_candle_relative_pos:
+            return {"reason": "candle_position_below_minimum", "candle_position": position,
+                    "min_candle_position": self._cfg.pp_min_candle_relative_pos}
         setup["_supporting_ma"] = name
         setup["_supporting_ma_value"] = ma
         # avg_volume 에 이미 0.9 배가 반영돼 있으므로 배수는 1.0 으로 둔다.
-        return self._volume_ok(setup, volume, now, multiplier=1.0)
+        return self._volume_rejection(setup, volume, now, multiplier=1.0)
 
     def _stop_price(self, setup, price) -> float:
         ma = self._f(setup.get("_supporting_ma_value"))
