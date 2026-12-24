@@ -1,5 +1,6 @@
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 
 from brokers.korea_investment.korea_invest_header_provider import KoreaInvestHeaderProvider
@@ -388,3 +389,70 @@ async def test_cancel_overseas_order_does_not_depend_on_hashkey_endpoint(oversea
     assert resp.rt_cd == ErrorCode.SUCCESS.value
     overseas_api._get_hashkey.assert_not_awaited()
     overseas_api.call_api.assert_awaited_once()
+
+
+# ── 연속조회 ──────────────────────────────────────────────────
+
+
+def _page(rows_key, ids, tr_cont, key="", *, status=200):
+    return httpx.Response(
+        status,
+        headers={"tr_cont": tr_cont},
+        json={
+            "rt_cd": "0", "msg1": "ok",
+            "ctx_area_fk200": f"FK{key}" if key else "", "ctx_area_nk200": key,
+            rows_key: [{"odno": i} for i in ids],
+        },
+        request=httpx.Request("GET", "http://test"),
+    )
+
+
+def _use_http_pages(api, pages):
+    """call_api 목을 걷어내고 HTTP 세션만 대체해 헤더 송수신까지 검증한다."""
+    del api.call_api
+    api._env.get_access_token = AsyncMock(return_value="tok")
+    api.market_clock = AsyncMock()
+    api._async_session = MagicMock(get=AsyncMock(side_effect=pages))
+
+
+_PAGED_QUERIES = pytest.mark.parametrize("method, kwargs, rows_key, tr_id", [
+    ("get_overseas_balance", {}, "output1", "VTTS3012R"),
+    ("inquire_overseas_ccnl", {"start_date": "20261201", "end_date": "20261224"}, "output", "VTTS3035R"),
+    ("inquire_overseas_unfilled", {}, "output", "VTTS3018R"),
+])
+
+
+@_PAGED_QUERIES
+async def test_overseas_query_follows_continuation_pages(overseas_api, method, kwargs, rows_key, tr_id):
+    _use_http_pages(overseas_api, [
+        _page(rows_key, ["1", "2"], "F", "KEY1"),
+        _page(rows_key, ["3"], "M", "KEY2"),
+        _page(rows_key, ["4"], "D"),
+    ])
+
+    result = await getattr(overseas_api, method)(**kwargs)
+
+    assert result.rt_cd == ErrorCode.SUCCESS.value
+    assert [row["odno"] for row in result.data[rows_key]] == ["1", "2", "3", "4"]
+    calls = [call.kwargs for call in overseas_api._async_session.get.await_args_list]
+    assert [c["headers"].get("tr_cont") for c in calls] == [None, "N", "N"]
+    assert {c["headers"]["tr_id"] for c in calls} == {tr_id}
+    assert [c["params"]["CTX_AREA_NK200"] for c in calls] == ["", "KEY1", "KEY2"]
+    assert [c["params"]["CTX_AREA_FK200"] for c in calls] == ["", "FKKEY1", "FKKEY2"]
+    assert not any("CTX_AREA_NK100" in c["params"] for c in calls)
+
+
+@_PAGED_QUERIES
+async def test_overseas_query_fails_as_a_whole_when_a_later_page_fails(
+    overseas_api, method, kwargs, rows_key, tr_id
+):
+    """일부만 담긴 목록은 보유·체결이 없는 것으로 오인되므로 성공으로 돌려주지 않는다."""
+    _use_http_pages(overseas_api, [
+        _page(rows_key, ["1"], "F", "KEY1"),
+        _page(rows_key, [], "", status=404),
+    ])
+
+    result = await getattr(overseas_api, method)(**kwargs)
+
+    assert result.rt_cd != ErrorCode.SUCCESS.value
+    assert result.data is None

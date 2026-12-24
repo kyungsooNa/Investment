@@ -201,25 +201,24 @@ class KoreaInvestOverseasStockApi(KoreaInvestApiTrading):
         *,
         exchange: OverseasExchange | str = OverseasExchange.NASD,
         currency: str = "USD",
-        ctx_area_fk200: str = "",
-        ctx_area_nk200: str = "",
     ) -> ResCommonResponse:
         exchange = self._as_exchange(exchange)
         cano, acnt_prdt_cd = self._account_parts()
-        self._set_tr_header(self._trid_provider.overseas_stock_inquire_balance())
         params = {
             "CANO": cano,
             "ACNT_PRDT_CD": acnt_prdt_cd,
             "OVRS_EXCG_CD": exchange.value,
             "TR_CRCY_CD": currency,
-            "CTX_AREA_FK200": ctx_area_fk200,
-            "CTX_AREA_NK200": ctx_area_nk200,
+            "CTX_AREA_FK200": "",
+            "CTX_AREA_NK200": "",
         }
-        return await self.call_api(
-            "GET",
+        return await self._call_paged(
             EndpointKey.OVERSEAS_STOCK_INQUIRE_BALANCE,
+            tr_id=self._trid_provider.overseas_stock_inquire_balance(),
             params=params,
+            rows_key="output1",
             retry_count=1,
+            ctx_suffix="200",
         )
 
     async def get_overseas_present_balance(self) -> ResCommonResponse:
@@ -263,7 +262,6 @@ class KoreaInvestOverseasStockApi(KoreaInvestApiTrading):
     ) -> ResCommonResponse:
         exchange = self._as_exchange(exchange)
         cano, acnt_prdt_cd = self._account_parts()
-        self._set_tr_header(self._trid_provider.overseas_stock_inquire_ccnl())
         params = {
             "CANO": cano,
             "ACNT_PRDT_CD": acnt_prdt_cd,
@@ -280,11 +278,13 @@ class KoreaInvestOverseasStockApi(KoreaInvestApiTrading):
             "CTX_AREA_NK200": "",
             "CTX_AREA_FK200": "",
         }
-        return await self.call_api(
-            "GET",
+        return await self._call_paged(
             EndpointKey.OVERSEAS_STOCK_INQUIRE_CCNL,
+            tr_id=self._trid_provider.overseas_stock_inquire_ccnl(),
             params=params,
+            rows_key="output",
             retry_count=1,
+            ctx_suffix="200",
         )
 
     async def inquire_overseas_unfilled(
@@ -294,7 +294,6 @@ class KoreaInvestOverseasStockApi(KoreaInvestApiTrading):
     ) -> ResCommonResponse:
         exchange = self._as_exchange(exchange)
         cano, acnt_prdt_cd = self._account_parts()
-        self._set_tr_header(self._trid_provider.overseas_stock_inquire_nccs())
         params = {
             "CANO": cano,
             "ACNT_PRDT_CD": acnt_prdt_cd,
@@ -303,11 +302,13 @@ class KoreaInvestOverseasStockApi(KoreaInvestApiTrading):
             "CTX_AREA_FK200": "",
             "CTX_AREA_NK200": "",
         }
-        return await self.call_api(
-            "GET",
+        return await self._call_paged(
             EndpointKey.OVERSEAS_STOCK_INQUIRE_NCCS,
+            tr_id=self._trid_provider.overseas_stock_inquire_nccs(),
             params=params,
+            rows_key="output",
             retry_count=1,
+            ctx_suffix="200",
         )
 
     async def place_overseas_limit_order(
