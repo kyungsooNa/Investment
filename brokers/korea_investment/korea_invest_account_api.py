@@ -23,7 +23,7 @@ def _account_exchange_code(exchange: Exchange) -> str:
 
 
 class KoreaInvestApiAccount(KoreaInvestApiBase):
-    MAX_BALANCE_PAGES = 20  # 잔고 연속조회 상한 (1페이지 = 실전 50건 / 모의 20건)
+    MAX_PAGES = 50  # 연속조회 상한 (1페이지 최소 15건: 모의 체결내역)
 
     def __init__(self,
                  env: KoreaInvestApiEnv,
@@ -47,9 +47,7 @@ class KoreaInvestApiAccount(KoreaInvestApiBase):
         투자환경(env)에 따라 자동 분기된다.
         exchange=Exchange.NXT 인 경우 시간외단일가 파라미터(AFHR_FLPR_YN)를 "X"로 설정한다.
 
-        보유 종목이 한 페이지를 넘으면 끝까지 이어서 조회한다. 도중에 실패하면 일부 잔고를
-        돌려주지 않고 전체를 실패로 처리한다 — 빠진 종목이 청산된 것으로 처리되기 때문이다.
-        계좌 합계(output2)는 첫 페이지 값을 쓴다.
+        보유 종목이 한 페이지를 넘으면 끝까지 이어서 조회한다(`_call_paged`).
         """
         full_config = self._env.active_config
 
@@ -69,19 +67,31 @@ class KoreaInvestApiAccount(KoreaInvestApiBase):
         mode_str = "모의투자" if is_paper else "실전투자"
         self._logger.info(f"{mode_str} 계좌 잔고 조회 시도...")
 
+        params = Params.account_balance(cano=cano, acnt_prdt_cd=acnt_prdt_cd, afhr_flpr_yn=afhr_flpr_yn)
+        return await self._call_paged(
+            EndpointKey.INQUIRE_BALANCE, tr_id=tr_id, params=params, rows_key="output1", retry_count=3,
+        )
+
+    async def _call_paged(
+        self, endpoint: EndpointKey, *, tr_id: str, params: dict, rows_key: str, retry_count: int,
+    ) -> ResCommonResponse:
+        """연속조회로 모든 페이지의 rows_key 목록을 합쳐 돌려준다. 나머지 필드는 첫 페이지 값이다.
+
+        도중에 실패하면 일부 목록을 돌려주지 않고 전체를 실패로 처리한다. 빠진 종목·주문이
+        청산되거나 취소된 것으로 처리되면 잘못된 대사나 중복 주문으로 이어지기 때문이다.
+        """
+        custtype = self._env.active_config["custtype"]
         first_page: Optional[ResCommonResponse] = None
-        holdings: list = []
-        ctx_fk = ctx_nk = tr_cont = ""
-        for _ in range(self.MAX_BALANCE_PAGES):
+        rows: list = []
+        tr_cont = ""
+        for _ in range(self.MAX_PAGES):
             # 헤더는 다른 계좌 API 와 공유되므로 페이지마다 다시 설정한다
             self._headers.set_tr_id(tr_id)
-            self._headers.set_custtype(full_config['custtype'])
-            params = Params.account_balance(
-                cano=cano, acnt_prdt_cd=acnt_prdt_cd, afhr_flpr_yn=afhr_flpr_yn,
-                ctx_area_fk100=ctx_fk, ctx_area_nk100=ctx_nk,
-            )
+            self._headers.set_custtype(custtype)
             page = await self.call_api(
-                'GET', EndpointKey.INQUIRE_BALANCE, params=params, retry_count=3, tr_cont=tr_cont,
+                "GET", endpoint, params=params, tr_cont=tr_cont,
+                # 이어 부르는 페이지는 초당 호출 제한에 걸리기 쉬워 재시도를 보장한다
+                retry_count=max(retry_count, 3) if tr_cont else retry_count,
             )
             if page.rt_cd != ErrorCode.SUCCESS.value:
                 return page
@@ -91,21 +101,25 @@ class KoreaInvestApiAccount(KoreaInvestApiBase):
                 first_page = page
                 if not has_next:
                     return page
-            holdings.extend(page.data.get("output1") or [])
+            rows.extend(page.data.get(rows_key) or [])
             if not has_next:
-                first_page.data["output1"] = holdings
+                first_page.data[rows_key] = rows
                 return first_page
 
-            ctx_fk = str(page.data.get("ctx_area_fk100") or "").strip()
-            ctx_nk = str(page.data.get("ctx_area_nk100") or "").strip()
-            if not ctx_nk:
+            next_key = str(page.data.get("ctx_area_nk100") or "").strip()
+            if not next_key:
                 break
+            params = {
+                **params,
+                "CTX_AREA_FK100": str(page.data.get("ctx_area_fk100") or "").strip(),
+                "CTX_AREA_NK100": next_key,
+            }
             tr_cont = "N"
 
-        self._logger.error(f"계좌 잔고 연속조회 실패: 누적 {len(holdings)}건, 연속조회키={ctx_nk!r}")
+        self._logger.error(f"연속조회 실패: endpoint={endpoint}, 누적 {len(rows)}건")
         return ResCommonResponse(
             rt_cd=ErrorCode.API_ERROR.value,
-            msg1="계좌 잔고 연속조회를 끝까지 완료하지 못했습니다.",
+            msg1="연속조회를 끝까지 완료하지 못했습니다.",
             data=None,
         )
 
@@ -127,8 +141,6 @@ class KoreaInvestApiAccount(KoreaInvestApiBase):
 
         full_config = self._env.active_config
         tr_id = self._trid_provider.account_inquire_daily_ccld()
-        self._headers.set_tr_id(tr_id)
-        self._headers.set_custtype(full_config["custtype"])
 
         full_account_number = full_config["stock_account_number"]
         if "-" in full_account_number and len(full_account_number.split("-")[1]) == 2:
@@ -151,7 +163,9 @@ class KoreaInvestApiAccount(KoreaInvestApiBase):
         )
 
         self._logger.info(f"주문체결내역 조회 시도: 종목={stock_code or 'ALL'}, 주문번호={order_no or 'ALL'}")
-        return await self.call_api("GET", EndpointKey.INQUIRE_DAILY_CCLD, params=params, retry_count=1)
+        return await self._call_paged(
+            EndpointKey.INQUIRE_DAILY_CCLD, tr_id=tr_id, params=params, rows_key="output1", retry_count=1,
+        )
 
     async def inquire_unfilled_orders(
         self,
@@ -162,8 +176,6 @@ class KoreaInvestApiAccount(KoreaInvestApiBase):
         """미체결 주문(정정/취소 가능 주문) 목록을 조회합니다."""
         full_config = self._env.active_config
         tr_id = self._trid_provider.account_inquire_psbl_rvsecncl()
-        self._headers.set_tr_id(tr_id)
-        self._headers.set_custtype(full_config["custtype"])
 
         full_account_number = full_config["stock_account_number"]
         if "-" in full_account_number and len(full_account_number.split("-")[1]) == 2:
@@ -182,7 +194,9 @@ class KoreaInvestApiAccount(KoreaInvestApiBase):
         )
 
         self._logger.info("미체결 주문 조회 시도...")
-        return await self.call_api("GET", EndpointKey.INQUIRE_PSBL_RVSECNCL, params=params, retry_count=1)
+        return await self._call_paged(
+            EndpointKey.INQUIRE_PSBL_RVSECNCL, tr_id=tr_id, params=params, rows_key="output", retry_count=1,
+        )
 
     async def inquire_filled_history(
         self,

@@ -70,7 +70,7 @@ async def test_inquire_daily_ccld_builds_order_query_params():
         "stock_account_number": "12345678-01",
     }
     api._trid_provider.account_inquire_daily_ccld.return_value = "VTTC0081R"
-    api.call_api = AsyncMock(return_value={"result": "success"})
+    api.call_api = AsyncMock(return_value=_ok({"result": "success"}))
 
     result = await api.inquire_daily_ccld(
         start_date="20260423",
@@ -81,7 +81,7 @@ async def test_inquire_daily_ccld_builds_order_query_params():
         exchange=Exchange.NXT,
     )
 
-    assert result == {"result": "success"}
+    assert result.data == {"result": "success"}
     args, kwargs = api.call_api.await_args
     assert args[0] == "GET"
     assert args[1] == EndpointKey.INQUIRE_DAILY_CCLD
@@ -101,7 +101,7 @@ async def test_inquire_daily_ccld_sets_krx_exchange_code():
         "stock_account_number": "12345678-01",
     }
     api._trid_provider.account_inquire_daily_ccld.return_value = "TTTC0081R"
-    api.call_api = AsyncMock(return_value={"result": "success"})
+    api.call_api = AsyncMock(return_value=_ok({"result": "success"}))
 
     await api.inquire_daily_ccld(exchange=Exchange.KRX)
 
@@ -139,7 +139,7 @@ async def test_inquire_unfilled_orders_builds_params_for_plain_account_and_nxt()
         "stock_account_number": "12345678",
     }
     api._trid_provider.account_inquire_psbl_rvsecncl.return_value = "TTTC8036R"
-    api.call_api = AsyncMock(return_value={"result": "unfilled"})
+    api.call_api = AsyncMock(return_value=_ok({"result": "unfilled"}))
 
     result = await api.inquire_unfilled_orders(
         exchange=Exchange.NXT,
@@ -147,7 +147,7 @@ async def test_inquire_unfilled_orders_builds_params_for_plain_account_and_nxt()
         inqr_dvsn_2="2",
     )
 
-    assert result == {"result": "unfilled"}
+    assert result.data == {"result": "unfilled"}
     args, kwargs = api.call_api.await_args
     assert args[0] == "GET"
     assert args[1] == EndpointKey.INQUIRE_PSBL_RVSECNCL
@@ -168,7 +168,7 @@ async def test_inquire_unfilled_orders_sets_krx_exchange_code():
         "stock_account_number": "12345678",
     }
     api._trid_provider.account_inquire_psbl_rvsecncl.return_value = "TTTC8036R"
-    api.call_api = AsyncMock(return_value={"result": "unfilled"})
+    api.call_api = AsyncMock(return_value=_ok({"result": "unfilled"}))
 
     await api.inquire_unfilled_orders(exchange=Exchange.KRX)
 
@@ -294,4 +294,85 @@ async def test_account_balance_stops_at_page_limit():
     result = await api.get_account_balance()
 
     assert result.rt_cd != ErrorCode.SUCCESS.value
-    assert api._async_session.get.await_count == KoreaInvestApiAccount.MAX_BALANCE_PAGES
+    assert api._async_session.get.await_count == KoreaInvestApiAccount.MAX_PAGES
+
+
+# ── 체결내역 / 미체결 연속조회 ───────────────────────────────────
+
+
+def _order_page(rows_key, order_nos, tr_cont, key="", *, status=200):
+    return httpx.Response(
+        status,
+        headers={"tr_cont": tr_cont},
+        json={
+            "rt_cd": "0", "msg1": "ok",
+            "ctx_area_fk100": f"FK{key}" if key else "", "ctx_area_nk100": key,
+            rows_key: [{"odno": no, "pdno": "005930"} for no in order_nos],
+        },
+        request=httpx.Request("GET", "http://test"),
+    )
+
+
+_ORDER_QUERIES = pytest.mark.parametrize("method, rows_key", [
+    ("inquire_daily_ccld", "output1"),
+    ("inquire_filled_history", "output1"),
+    ("inquire_unfilled_orders", "output"),
+])
+
+
+def _order_api(pages):
+    api = _paged_api(pages)
+    api._trid_provider.account_inquire_daily_ccld.return_value = "TR"
+    api._trid_provider.account_inquire_psbl_rvsecncl.return_value = "TR"
+    return api
+
+
+@_ORDER_QUERIES
+async def test_order_query_follows_continuation_pages(method, rows_key):
+    api = _order_api([
+        _order_page(rows_key, ["1", "2"], "F", "KEY1"),
+        _order_page(rows_key, ["3", "4"], "M", "KEY2"),
+        _order_page(rows_key, ["5"], "D"),
+    ])
+
+    result = await getattr(api, method)()
+
+    assert result.rt_cd == ErrorCode.SUCCESS.value
+    assert [row["odno"] for row in result.data[rows_key]] == ["1", "2", "3", "4", "5"]
+    calls = [call.kwargs for call in api._async_session.get.await_args_list]
+    assert [c["headers"].get("tr_cont") for c in calls] == [None, "N", "N"]
+    assert {c["headers"]["tr_id"] for c in calls} == {"TR"}
+    assert [c["params"]["CTX_AREA_NK100"] for c in calls] == ["", "KEY1", "KEY2"]
+    # 연속조회 키 외의 조회 조건은 모든 페이지에서 같아야 한다
+    conditions = [
+        {k: v for k, v in c["params"].items() if not k.startswith("CTX_AREA")} for c in calls
+    ]
+    assert conditions[0] == conditions[1] == conditions[2]
+
+
+@_ORDER_QUERIES
+async def test_order_query_fails_as_a_whole_when_a_later_page_fails(method, rows_key):
+    """일부만 담긴 주문 목록은 대사 불일치·중복 매도로 이어지므로 성공으로 돌려주지 않는다."""
+    api = _order_api([
+        _order_page(rows_key, ["1"], "F", "KEY1"),
+        _order_page(rows_key, [], "", status=404),
+    ])
+
+    result = await getattr(api, method)()
+
+    assert result.rt_cd != ErrorCode.SUCCESS.value
+    assert result.data is None
+
+
+@_ORDER_QUERIES
+async def test_order_query_retries_rate_limit_on_continuation_page(method, rows_key):
+    """이어 부르는 페이지는 초당 호출 제한에 걸리기 쉬워 재시도한다."""
+    api = _order_api([
+        _order_page(rows_key, ["1"], "F", "KEY1"),
+        _order_page(rows_key, [], "", status=429),
+        _order_page(rows_key, ["2"], "D"),
+    ])
+
+    result = await getattr(api, method)()
+
+    assert [row["odno"] for row in result.data[rows_key]] == ["1", "2"]
