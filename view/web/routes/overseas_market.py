@@ -49,6 +49,26 @@ async def get_overseas_valuation_labels(symbols: str = ""):
     return {"rt_cd": "0", "msg1": "", "data": data}
 
 
+_SPARKLINE_MAX_CODES = 100
+
+
+@router.get("/overseas/sparklines")
+async def get_overseas_sparklines(symbols: str = ""):
+    """미국 랭킹 표의 당일 미니 차트 일괄 조회."""
+    wanted = [c.strip().upper() for c in symbols.split(",") if c.strip()]
+    if len(wanted) > _SPARKLINE_MAX_CODES:
+        raise HTTPException(status_code=400, detail=f"symbols는 최대 {_SPARKLINE_MAX_CODES}개입니다.")
+
+    ctx = _get_ctx()
+    _require_overseas(ctx, "미국주식 미니 차트")
+    try:
+        data = await ctx.sparkline_service.get_overseas(wanted)
+    except Exception as exc:
+        ctx.logger.warning(f"미국 미니 차트 조회 실패: {exc}")
+        return {"rt_cd": "1", "msg1": "미니 차트 조회 실패", "data": {}}
+    return {"rt_cd": "0", "msg1": "", "data": data}
+
+
 @router.get("/overseas/top-market-cap")
 async def get_overseas_top_market_cap(
     response: Response,

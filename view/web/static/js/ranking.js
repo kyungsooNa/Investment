@@ -52,10 +52,11 @@ function _showRankingSkeleton() {
             <td><span class="skeleton-bar"></span></td>
             <td><span class="skeleton-bar"></span></td>
             <td><span class="skeleton-bar"></span></td>
+            <td><span class="skeleton-bar"></span></td>
         </tr>`).join('');
     div.innerHTML = `<div class="card"><div class="table-container"><table class="data-table domestic-ranking-table">
         <thead><tr>
-            <th>순위</th><th>종목명</th><th>현재가</th><th>등락률</th><th>거래량</th>
+            <th>순위</th><th>종목명</th><th>당일 차트</th><th>현재가</th><th>등락률</th><th>거래량</th>
         </tr></thead>
         <tbody>${rows}</tbody>
     </table></div></div>`;
@@ -662,6 +663,7 @@ function renderRankingTable() {
         headerRow = `<th class="${sortCls('rank')}" onclick="sortRanking('rank')">순위</th>`
             + `<th class="${sortCls('industry')}" onclick="sortRanking('industry')">업종</th>`
             + `<th class="${sortCls('name')}" onclick="sortRanking('name')">종목명</th>`
+            + '<th>당일 차트</th>'
             + `<th class="${sortCls('period_foreign')}" onclick="sortRanking('period_foreign')">외국인 ${unitLabel}</th>`
             + `<th class="${sortCls('period_inst')}" onclick="sortRanking('period_inst')">기관 ${unitLabel}</th>`
             + `<th class="${sortCls('period_program')}" onclick="sortRanking('period_program')">프로그램 ${unitLabel}</th>`
@@ -669,6 +671,7 @@ function renderRankingTable() {
     } else if (isYtd) {
         headerRow = `<th class="${sortCls('rank')}" onclick="sortRanking('rank')">순위</th>`
             + `<th class="${sortCls('name')}" onclick="sortRanking('name')">종목명</th>`
+            + '<th>당일 차트</th>'
             + `<th class="${sortCls('price')}" onclick="sortRanking('price')">현재가</th>`
             + `<th class="${sortCls('ytd_rate')}" onclick="sortRanking('ytd_rate')">YTD 상승률</th>`
             + `<th class="${sortCls('base_price')}" onclick="sortRanking('base_price')">연초 기준가</th>`
@@ -682,6 +685,7 @@ function renderRankingTable() {
             : (isSell ? '순매도량' : '순매수량');
         headerRow = `<th class="${sortCls('rank')}" onclick="sortRanking('rank')">순위</th>`
             + `<th class="${sortCls('name')}" onclick="sortRanking('name')">종목명</th>`
+            + '<th>당일 차트</th>'
             + `<th class="${sortCls('price')}" onclick="sortRanking('price')">현재가</th>`
             + `<th class="${sortCls('rate')}" onclick="sortRanking('rate')">등락률</th>`
             + `<th class="${sortCls('ntby_pbmn')}" onclick="sortRanking('ntby_pbmn')">${pbmnLabel}</th>`
@@ -690,12 +694,14 @@ function renderRankingTable() {
     } else if (isTradingValue) {
         headerRow = `<th class="${sortCls('rank')}" onclick="sortRanking('rank')">순위</th>`
             + `<th class="${sortCls('name')}" onclick="sortRanking('name')">종목명</th>`
+            + '<th>당일 차트</th>'
             + `<th class="${sortCls('price')}" onclick="sortRanking('price')">현재가</th>`
             + `<th class="${sortCls('rate')}" onclick="sortRanking('rate')">등락률</th>`
             + `<th class="${sortCls('tr_pbmn')}" onclick="sortRanking('tr_pbmn')">거래대금</th>`;
     } else {
         headerRow = `<th class="${sortCls('rank')}" onclick="sortRanking('rank')">순위</th>`
             + `<th class="${sortCls('name')}" onclick="sortRanking('name')">종목명</th>`
+            + '<th>당일 차트</th>'
             + `<th class="${sortCls('price')}" onclick="sortRanking('price')">현재가</th>`
             + `<th class="${sortCls('rate')}" onclick="sortRanking('rate')">등락률</th>`
             + `<th class="${sortCls('volume')}" onclick="sortRanking('volume')">거래량</th>`;
@@ -706,6 +712,7 @@ function renderRankingTable() {
     if (isMinervini) {
         headerRow = `<th class="${sortCls('rank')}" onclick="sortRanking('rank')">순위</th>`
             + `<th class="${sortCls('name')}" onclick="sortRanking('name')">종목명</th>`
+            + '<th>당일 차트</th>'
             + `<th class="${sortCls('price')}" onclick="sortRanking('price')">현재가</th>`
             + `<th class="${sortCls('rate')}" onclick="sortRanking('rate')">등락률</th>`
             + `<th class="${sortCls('stage')}" onclick="sortRanking('stage')">Stage</th>`
@@ -717,6 +724,7 @@ function renderRankingTable() {
     if (isNewHigh) {
         headerRow = `<th class="${sortCls('rank')}" onclick="sortRanking('rank')">순위</th>`
             + `<th class="${sortCls('name')}" onclick="sortRanking('name')">종목명</th>`
+            + '<th>당일 차트</th>'
             + `<th class="${sortCls('price')}" onclick="sortRanking('price')">현재가</th>`
             + `<th class="${sortCls('rate')}" onclick="sortRanking('rate')">등락률</th>`
             + `<th class="${sortCls('market_cap')}" onclick="sortRanking('market_cap')">시가총액</th>`
@@ -776,6 +784,7 @@ function renderRankingTable() {
         const rate = parseFloat(item.prdy_ctrt || 0);
         const color = rate > 0 ? 'text-red' : (rate < 0 ? 'text-blue' : '');
         const code = item.stck_shrn_iscd || item.iscd || item.mksc_shrn_iscd || item.code || '';
+        const sparklineCell = `<td class="ranking-sparkline" data-sparkline-code="${escapeHtml(code)}"></td>`;
         if (isPeriodInvestor) {
             const foreignVal = _rankingPeriodMetric === 'amount'
                 ? formatPeriodAmountMillion(item.frgn_period_ntby_tr_pbmn)
@@ -793,6 +802,7 @@ function renderRankingTable() {
                 <td>${item.data_rank || item.rank || '-'}</td>
                 <td>${escapeHtml(item.industry || '-')}</td>
                 <td data-valuation-code="${escapeHtml(code)}"><a href="/stock?code=${code}" target="_blank" class="stock-link">${escapeHtml(item.hts_kor_isnm || item.name || code)}</a></td>
+                ${sparklineCell}
                 <td>${foreignVal}</td>
                 <td>${instVal}</td>
                 <td>${programVal}</td>
@@ -807,6 +817,7 @@ function renderRankingTable() {
             rows += `<tr>
                 <td>${item.data_rank || item.rank || '-'}</td>
                 <td data-valuation-code="${escapeHtml(code)}"><a href="/stock?code=${code}" target="_blank" class="stock-link">${escapeHtml(item.name || code)}</a></td>
+                ${sparklineCell}
                 <td>${parseInt(item.current_price || 0).toLocaleString()}</td>
                 <td class="${ytdColor}">${ytdRate.toFixed(2)}%</td>
                 <td>${parseInt(item.base_price || 0).toLocaleString()}</td>
@@ -851,6 +862,7 @@ function renderRankingTable() {
         rows += `<tr>
             <td>${item.data_rank || item.rank || '-'}</td>
             <td data-valuation-code="${escapeHtml(code)}"><a href="/stock?code=${code}" target="_blank" class="stock-link">${item.hts_kor_isnm || item.name}</a></td>
+            ${sparklineCell}
             <td>${parseInt(item.stck_prpr || 0).toLocaleString()}</td>
             <td class="${color}">${rate}%</td>
             ${extraCols}
@@ -864,6 +876,7 @@ function renderRankingTable() {
         <thead><tr>${headerRow}</tr></thead>
         <tbody>${rows}</tbody></table></div></div>`;
     if (typeof ValuationBadge !== 'undefined') ValuationBadge.attachToRows(div, 'domestic');
+    if (typeof Sparkline !== 'undefined') Sparkline.attachToRows(div, 'domestic');
 }
 
 function _renderPeriodRankingLabel(data) {

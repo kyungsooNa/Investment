@@ -88,6 +88,7 @@ function _renderOverseasRanking(div, data, category) {
             <tr>
                 <td>${escapeHtml(row.rank)}</td>
                 <td class="overseas-ranking-stock" data-valuation-code="${symbol}">${stock}</td>
+                <td class="ranking-sparkline" data-sparkline-code="${symbol}"></td>
                 <td>${escapeHtml(row.sector || '-')}</td>
                 <td>${_rankUsdPrice(row.price)}</td>
                 <td class="${rate.color}">${rate.text}</td>
@@ -107,6 +108,7 @@ function _renderOverseasRanking(div, data, category) {
                     <thead><tr>
                         <th scope="col">순위</th>
                         <th scope="col" class="overseas-ranking-stock">심볼·종목명</th>
+                        <th scope="col">당일 차트</th>
                         <th scope="col">섹터</th>
                         <th scope="col">현재가</th>
                         <th scope="col">등락률</th>
@@ -120,6 +122,7 @@ function _renderOverseasRanking(div, data, category) {
     `;
     div.querySelector('.table-container').scrollLeft = scrollLeft;
     if (typeof ValuationBadge !== 'undefined') ValuationBadge.attachToRows(div, 'overseas');
+    if (typeof Sparkline !== 'undefined') Sparkline.attachToRows(div, 'overseas');
 }
 
 async function loadOverseasRanking(category = _overseasRankCategory, { autoRefresh = false } = {}) {
