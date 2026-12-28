@@ -86,7 +86,7 @@ test("기존의 전체 너비 카드와 페이지 스크롤을 유지한다", as
   assert(["", "none"].includes(window.getComputedStyle(result).maxHeight), "30개 종목 목록의 내부 스크롤 높이를 제한하면 안 됨");
 });
 
-test("기존 일곱 열에 최대 거래대금 대비 막대를 표시한다", async () => {
+test("차트 열을 포함한 표에 최대 거래대금 대비 막대를 표시한다", async () => {
   const window = await makeWindow();
   window.fetchWithTimeout = async () => okPayload([
     { ...APPLE, trading_value_usd: 1e9 },
@@ -96,11 +96,23 @@ test("기존 일곱 열에 최대 거래대금 대비 막대를 표시한다", a
   await window.loadOverseasRanking("trading_value");
   const result = window.document.getElementById("overseas-ranking-result");
   const headers = Array.from(result.querySelectorAll("th"), th => th.textContent.trim());
-  assert(headers.join(",") === "순위,심볼·종목명,섹터,현재가,등락률,거래량,거래대금", `기존 표의 열이 달라짐 (${headers})`);
+  assert(headers.join(",") === "순위,심볼·종목명,당일 차트,섹터,현재가,등락률,거래량,거래대금", `기존 표의 열이 달라짐 (${headers})`);
   const bars = Array.from(result.querySelectorAll(".overseas-ranking-bar"), bar => bar.style.width);
   assert(bars.join(",") === "50%,100%", `거래대금의 상대 비율이 달라짐 (${bars})`);
   assert(result.textContent.includes("$1.00B") && result.textContent.includes("$2.00B"), "막대와 함께 수치가 보여야 함");
   assert(result.querySelector(".text-blue")?.textContent.trim() === "-1.23%", "하락률을 파란색으로 표시해야 함");
+});
+
+test("종목명 바로 옆 칸에 미국장 당일 차트를 붙인다", async () => {
+  const window = await makeWindow();
+  const calls = [];
+  window.Sparkline = { attachToRows: (el, market) => calls.push({ el, market }) };
+  window.fetchWithTimeout = async () => okPayload([APPLE]);
+  await window.loadOverseasRanking("rise");
+  const result = window.document.getElementById("overseas-ranking-result");
+  const name = result.querySelector('td[data-valuation-code="AAPL"]');
+  assert(name.nextElementSibling.dataset.sparklineCode === "AAPL", "종목명 바로 오른쪽이 차트 칸이어야 함");
+  assert(calls.length === 1 && calls[0].el === result && calls[0].market === "overseas", "미국장 차트를 붙여야 함");
 });
 
 test("거래량 탭은 상위 30개를 조회하고 거래량과 거래대금을 함께 표시한다", async () => {

@@ -74,11 +74,11 @@
 }
 
 .overseas-ranking-table {
-    min-width: 760px;
+    min-width: 870px;
 }
 
 .domestic-ranking-table {
-    min-width: 560px;
+    min-width: 670px;
 }
 
 :is(.overseas-ranking-table, .domestic-ranking-table) :is(th, td) {
@@ -93,7 +93,7 @@
     font-weight: 600;
 }
 
-.overseas-ranking-table :is(th, td):nth-child(n+4) {
+.overseas-ranking-table :is(th, td):nth-child(n+5) {
     text-align: right;
 }
 
@@ -138,6 +138,33 @@
 
 :is(.overseas-ranking-table, #ranking-result) .text-red { color: #c91f27; }
 :is(.overseas-ranking-table, #ranking-result) .text-blue { color: #2355d9; }
+
+/* 당일 미니 차트 — 색은 지수 카드와 같다. 응답 전에도 칸 크기를 유지해 표가 흔들리지 않게 한다. */
+.ranking-sparkline {
+    min-width: 90px;
+    height: 28px;
+}
+
+.sparkline {
+    display: block;
+    margin: 0 auto;
+}
+
+.sparkline-base {
+    stroke: #c3cad4;
+    stroke-dasharray: 2 2;
+}
+
+.sparkline-line {
+    fill: none;
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+}
+
+.sparkline-line.sparkline-up { stroke: #ff4757; }
+.sparkline-line.sparkline-down { stroke: #3742fa; }
+.sparkline-area.sparkline-up { fill: rgb(255 71 87 / 14%); }
+.sparkline-area.sparkline-down { fill: rgb(55 66 250 / 14%); }
 
 #overseas-ranking-result > .error,
 #overseas-ranking-result > .empty {

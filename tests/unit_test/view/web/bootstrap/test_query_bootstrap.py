@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from services.sparkline_service import SparklineService
 from view.web.bootstrap.query_bootstrap import QueryBootstrap
 
 
@@ -127,3 +128,11 @@ def test_sp500_universe_is_not_downloaded_during_bootstrap():
     sp500 = _run_query_bootstrap(ctx)
 
     sp500.assert_not_called()
+
+
+def test_sparkline_service_is_built_for_ranking_tables():
+    ctx = _stats_ctx(enabled_market_modes=["domestic"])
+
+    _run_query_bootstrap(ctx)
+
+    assert isinstance(ctx.sparkline_service, SparklineService)

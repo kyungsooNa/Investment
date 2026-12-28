@@ -89,7 +89,7 @@ test("거래대금 랭킹은 기존 열과 데이터에 페이지 내 상대 막
   window.renderRankingTable();
   const result = window.document.getElementById("ranking-result");
   const headers = Array.from(result.querySelectorAll("th"), th => th.textContent.trim());
-  assert(headers.join(",") === "순위,종목명,현재가,등락률,거래대금", "기존 열을 유지해야 함");
+  assert(headers.join(",") === "순위,종목명,당일 차트,현재가,등락률,거래대금", "종목명 옆 차트 열과 기존 열이 있어야 함");
   assert(result.querySelectorAll("tbody tr").length === 3, "페이지네이션 결과를 유지해야 함");
   const widths = Array.from(result.querySelectorAll(".ranking-value-bar"), bar => bar.style.width);
   assert(widths.join(",") === "50%,100%", `최대 거래대금 대비 막대 비율 오류 (${widths})`);
@@ -112,7 +112,7 @@ test("신고가 랭킹의 거래대금 원본 필드와 보조 열을 유지한�
   `);
   window.renderRankingTable();
   const result = window.document.getElementById("ranking-result");
-  assert(result.querySelectorAll("th").length === 9, "신고가 랭킹 기존 열을 유지해야 함");
+  assert(result.querySelectorAll("th").length === 10, "신고가 랭킹 기존 열을 유지해야 함");
   const widths = Array.from(result.querySelectorAll(".ranking-value-bar"), bar => bar.style.width);
   assert(widths.join(",") === "50%,100%", `신고가 거래대금 필드 우선순위 오류 (${widths})`);
 });
@@ -189,6 +189,22 @@ for (const [category, extra] of [
     assert(cell && cell.querySelector(".stock-link"), "종목명 칸에 data-valuation-code 가 있어야 함");
     assert(attached.length === 1 && attached[0].el === div && attached[0].market === "domestic",
       "그린 표에 국내 배지를 붙여야 함");
+  });
+
+  test(`랭킹 표(${category}) 종목명 바로 옆에 당일 차트 칸을 둔다`, () => {
+    const window = makeWindow();
+    const calls = [];
+    window.Sparkline = { attachToRows: (el, market) => calls.push({ el, market }) };
+    window.__extra = extra;
+    window.eval(`_rankingCurrentCategory = "${category}"; Object.assign(_rankingData[0], window.__extra); renderRankingTable();`);
+
+    const div = window.document.getElementById("ranking-result");
+    const name = div.querySelector('td[data-valuation-code="005930"]');
+    assert(name.nextElementSibling.dataset.sparklineCode === "005930", "종목명 바로 오른쪽이 차트 칸이어야 함");
+    const headers = Array.from(div.querySelectorAll("th"));
+    assert(headers[name.nextElementSibling.cellIndex].textContent === "당일 차트", "머리글과 칸 위치가 같아야 함");
+    assert(headers.length === name.parentElement.children.length, "머리글과 칸 수가 같아야 함");
+    assert(calls.length === 1 && calls[0].el === div && calls[0].market === "domestic", "국내 차트를 붙여야 함");
   });
 }
 

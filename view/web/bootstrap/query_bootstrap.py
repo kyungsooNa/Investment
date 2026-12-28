@@ -9,6 +9,7 @@ from scheduler.strategy_scheduler_store import StrategySchedulerStore
 from services.market_cap_gap_service import MarketCapGapService, YahooUsMarketCapProvider
 from services.naver_market_snapshot_service import NaverMarketSnapshotService
 from services.overseas_market_stats_service import OverseasMarketStatsService
+from services.sparkline_service import SparklineService
 from services.stock_query_service import StockQueryService
 from view.web.market_mode_utils import is_market_enabled
 from task.background.after_market.market_cap_gap_report_task import MarketCapGapReportTask
@@ -67,6 +68,9 @@ class QueryBootstrap:
 
             self._build_overseas_market_stats()
             self._build_domestic_live_snapshot(is_overseas_us)
+            ctx.sparkline_service = SparklineService(
+                market_clock=ctx.market_clock, logger=ctx.logger
+            )
 
             ctx.stock_query_service = StockQueryService(
                 market_data_service=ctx.market_data_service,
