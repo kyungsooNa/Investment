@@ -1162,4 +1162,99 @@ test("미국장 모의 거래 내역 심볼 칸에 섹터 대비 밸류에이션
     "거래 내역 표에 해외 배지를 붙여야 함");
 });
 
+/* ── 전략별 탭, 보유/매도 구분 ── */
+
+const VBO = "LarryWilliamsVBO_overseas_intraday";
+const RSI = "RSI2Pullback_overseas_intraday";
+const LEDGER = [
+  tradeRow({ id: 1, symbol: "AAPL", source: VBO, status: "SOLD", sell_date: "2026-08-14 10:00:00", sell_price: 210, return_rate: 10 }),
+  tradeRow({ id: 2, symbol: "MSFT", source: VBO, status: "SOLD", sell_date: "2026-08-15 10:00:00", sell_price: 180, return_rate: -4 }),
+  tradeRow({ id: 3, symbol: "NVDA", source: RSI }),
+  tradeRow({ id: 4, symbol: "TSLA", source: VBO, status: "CANCELED" }),
+  tradeRow({ id: 5, symbol: "AMZN", source: "manual" }),
+];
+const LEDGER_SUMMARY = { total_trades: 4, sold_trades: 2, win_rate: 50, avg_return: 3, canceled_trades: 1 };
+
+async function makeLedgerWindow(trades = LEDGER, summary = LEDGER_SUMMARY) {
+  const window = makeWindow();
+  const state = { trades, summary };
+  window.fetchWithTimeout = async (url) => url.includes("/api/market-mode")
+    ? { ok: true, json: async () => ({ enabled_market_modes: ["overseas_us"] }) }
+    : tradesResponse(state.summary, state.trades);
+  await window.loadOverseasTrades();
+  const result = window.document.getElementById("overseas-trades-result");
+  const section = (name) => result.querySelector(`[data-trade-section="${name}"]`);
+  const symbols = (name) => Array.from(section(name)?.querySelectorAll("[data-valuation-code]") ?? [], (el) => el.dataset.valuationCode).join(",");
+  const tabs = () => Array.from(result.querySelectorAll("[data-trade-strategy]"));
+  const pick = (label) => tabs().find((el) => el.textContent === label).click();
+  return { window, state, result, section, symbols, tabs, pick };
+}
+
+test("미국장 거래를 보유 중·매도 완료·대사 취소로 나누고 최근 거래부터 보여준다", async () => {
+  const { symbols, section } = await makeLedgerWindow();
+  assert(symbols("HOLD") === "AMZN,NVDA", `보유 구분 오류 (${symbols("HOLD")})`);
+  assert(symbols("SOLD") === "MSFT,AAPL", `매도 구분 오류 (${symbols("SOLD")})`);
+  assert(symbols("CANCELED") === "TSLA", `취소 구분 오류 (${symbols("CANCELED")})`);
+  assert(!section("HOLD").textContent.includes("매도일"), "보유 표에는 매도 열이 필요 없음");
+  assert(section("SOLD").textContent.includes("10.00%"), "매도 표에 수익률이 있어야 함");
+  for (const name of ["HOLD", "SOLD", "CANCELED"]) {
+    const el = section(name);
+    assert(el.querySelectorAll("th").length === el.querySelector("tbody tr").children.length, `${name} 머리글과 칸 수가 같아야 함`);
+  }
+});
+
+test("미국장 거래 기록에 전략별 탭을 두고 고른 전략의 거래와 성과만 보여준다", async () => {
+  const { result, symbols, section, tabs, pick } = await makeLedgerWindow();
+  assert(tabs().map((el) => el.textContent).join(",") === "전체,LarryWilliamsVBO,RSI2Pullback,수동", `탭 오류 (${tabs().map((el) => el.textContent)})`);
+  assert(tabs()[0].classList.contains("active"), "처음에는 전체가 선택되어야 함");
+  assert(result.textContent.includes("총 4건"), "전체 성과는 서버 요약과 같아야 함");
+
+  pick("LarryWilliamsVBO");
+  assert(tabs().filter((el) => el.classList.contains("active")).map((el) => el.textContent).join() === "LarryWilliamsVBO", "고른 탭만 활성이어야 함");
+  assert(symbols("SOLD") === "MSFT,AAPL" && symbols("CANCELED") === "TSLA", "고른 전략의 거래만 보여야 함");
+  assert(section("HOLD").textContent.includes("없습니다"), "보유가 없으면 안내해야 함");
+  const text = result.textContent.replace(/\s+/g, " ");
+  assert(text.includes("총 2건 · 청산 2건 · 승률 50% · 평균 수익률 3%"), `전략 성과 오류 (${text.slice(0, 200)})`);
+
+  pick("RSI2Pullback");
+  assert(symbols("HOLD") === "NVDA" && !section("CANCELED"), "취소가 없으면 취소 표를 숨겨야 함");
+  assert(result.textContent.includes("승률 0%"), "청산이 없으면 0%로 표시해야 함");
+});
+
+test("새로고침해도 고른 전략을 유지하고 기록이 사라지면 전체로 돌아간다", async () => {
+  const { window, state, tabs, pick } = await makeLedgerWindow();
+  const active = () => tabs().find((el) => el.classList.contains("active")).textContent;
+  pick("수동");
+  await window.loadOverseasTrades();
+  assert(active() === "수동", "고른 전략을 유지해야 함");
+  state.trades = LEDGER.slice(0, 4);
+  await window.loadOverseasTrades();
+  assert(active() === "전체", "없는 전략을 고른 채로 두면 안 됨");
+});
+
+test("따옴표가 있는 전략 이름도 탭으로 고를 수 있다", async () => {
+  const { symbols, pick } = await makeLedgerWindow([tradeRow({ source: "O'NeilPP_overseas_intraday" }), LEDGER[2]]);
+  pick("O'NeilPP");
+  assert(symbols("HOLD") === "AAPL", "O'NeilPP 거래만 보여야 함");
+});
+
+test("미국장 거래가 많으면 표마다 따로 페이지를 나눈다", async () => {
+  const window = makeWindow();
+  const script = window.document.createElement("script");
+  script.textContent = readFileSync(resolve(import.meta.dirname, "../../view/web/static/js/pagination.js"), "utf8");
+  window.document.body.appendChild(script);
+  const sold = Array.from({ length: 25 }, (_, i) => tradeRow({ id: i + 1, symbol: `S${i}`, source: VBO, status: "SOLD", sell_date: `2026-08-${String(i + 1).padStart(2, "0")} 10:00:00` }));
+  window.fetchWithTimeout = async (url) => url.includes("/api/market-mode")
+    ? { ok: true, json: async () => ({ enabled_market_modes: ["overseas_us"] }) }
+    : tradesResponse(LEDGER_SUMMARY, [...sold, LEDGER[2]]);
+  await window.loadOverseasTrades();
+  const result = window.document.getElementById("overseas-trades-result");
+  const rows = (name) => result.querySelectorAll(`[data-trade-section="${name}"] tbody tr`).length;
+  assert(rows("SOLD") === 20 && rows("HOLD") === 1, `첫 페이지 오류 (${rows("SOLD")}, ${rows("HOLD")})`);
+  result.querySelector('[data-trade-section="SOLD"] .pagination-btn[data-page="2"]').click();
+  assert(rows("SOLD") === 5 && rows("HOLD") === 1, "둘째 페이지로 넘어가야 함");
+  result.querySelectorAll("[data-trade-strategy]")[1].click();
+  assert(rows("SOLD") === 20, "전략을 바꾸면 첫 페이지부터 보여야 함");
+});
+
 await run();

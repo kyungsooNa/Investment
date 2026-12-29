@@ -418,12 +418,6 @@ async function loadOverseasOrders() {
 // USD 거래 원장 — 국내 /api/virtual/* 과 분리돼 있다(통화가 달라 같은 표에 섞을 수 없다).
 // 원장은 주문 접수 시점 기록이라 미체결도 일단 보유로 잡히고, 체결 대사에서 미체결로
 // 확인된 lot 은 지워지지 않고 CANCELED 로 남는다 — 보유와 구분돼 보여야 오해가 없다.
-const OVERSEAS_TRADE_STATUS_LABELS = { HOLD: '보유', SOLD: '청산', CANCELED: '취소' };
-
-function _overseasTradeStatusLabel(status) {
-    return OVERSEAS_TRADE_STATUS_LABELS[String(status || '')] || String(status || '-');
-}
-
 function _overseasReturnCell(trade) {
     if (String(trade.status) !== 'SOLD') return '-';
     const rate = Number(trade.return_rate) || 0;
@@ -455,7 +449,114 @@ function _overseasEmptyLedgerCard() {
 function _overseasSourceLabel(source) {
     const text = String(source || '').trim();
     if (!text) return '-';
-    return text === 'manual' ? '수동' : text;
+    return text === 'manual' ? '수동' : text.replace(/_overseas_intraday$/, '');
+}
+
+const OVERSEAS_TRADE_SECTIONS = [
+    { status: 'HOLD', title: '보유 중', empty: '보유 중인 종목이 없습니다.' },
+    { status: 'SOLD', title: '매도 완료', empty: '매도 완료된 거래가 없습니다.' },
+    // 대사에서 미체결로 확인된 lot — 있을 때만 보여준다.
+    { status: 'CANCELED', title: '대사 취소', empty: '' },
+];
+let _overseasLedger = { summary: {}, trades: [] };
+let _overseasTradeStrategy = 'ALL';
+
+/** 전략 하나의 성과. 산식은 서버 OverseasTradeRepository.get_summary 와 같다. */
+function _overseasStrategySummary(trades) {
+    const returns = trades.filter(t => t.status === 'SOLD').map(t => Number(t.return_rate) || 0);
+    const canceled = trades.filter(t => t.status === 'CANCELED').length;
+    const ratio = value => returns.length ? Math.round(value / returns.length * 100) / 100 : 0;
+    return {
+        total_trades: trades.length - canceled,
+        sold_trades: returns.length,
+        win_rate: ratio(returns.filter(rate => rate > 0).length * 100),
+        avg_return: ratio(returns.reduce((sum, rate) => sum + rate, 0)),
+        canceled_trades: canceled,
+    };
+}
+
+function _overseasTradeRow(trade, status) {
+    const sold = status === 'SOLD' ? `
+            <td>${escapeHtml(trade.sell_date || '-')}</td>
+            <td>${trade.sell_price ? _formatUsd(trade.sell_price) : '-'}</td>
+            <td>${_overseasReturnCell(trade)}</td>` : '';
+    return `
+        <tr${status === 'CANCELED' ? ' style="opacity:0.55;"' : ''}>
+            <td data-valuation-code="${escapeHtml(trade.symbol || '')}">${overseasStockLink(trade.symbol, escapeHtml(trade.symbol || '-'), trade.exchange)}</td>
+            <td>${escapeHtml(trade.exchange || '-')}</td>
+            <td>${escapeHtml(trade.buy_date || '-')}</td>
+            <td>${_formatUsd(trade.buy_price)}</td>
+            <td>${_formatNumber(trade.qty)}</td>${sold}
+            <td>${escapeHtml(_overseasSourceLabel(trade.source))}</td>
+            <td>${escapeHtml(trade.strategy_version || '-')} / ${escapeHtml(trade.config_hash || '-')}</td>
+        </tr>`;
+}
+
+function _selectOverseasTradeStrategy(source) {
+    _overseasTradeStrategy = source;
+    if (window.Paginator) {
+        OVERSEAS_TRADE_SECTIONS.forEach(({ status }) => window.Paginator.reset(`overseas-trades-${status}`));
+    }
+    _renderOverseasTrades();
+}
+
+function _renderOverseasTrades() {
+    const resultDiv = document.getElementById('overseas-trades-result');
+    if (!resultDiv) return;
+    const all = _overseasLedger.trades;
+    const sources = [...new Set(all.map(trade => trade.source || ''))]
+        .sort((a, b) => (a === 'manual') - (b === 'manual') || a.localeCompare(b));
+    if (!sources.includes(_overseasTradeStrategy)) _overseasTradeStrategy = 'ALL';
+    const isAll = _overseasTradeStrategy === 'ALL';
+    const trades = isAll ? all : all.filter(trade => (trade.source || '') === _overseasTradeStrategy);
+    const summary = isAll ? _overseasLedger.summary : _overseasStrategySummary(trades);
+
+    const canceled = Number(summary.canceled_trades) || 0;
+    // 취소분은 total 에서 이미 빠져 있다(성과 분모 오염 방지) — 별도로만 밝힌다.
+    const canceledNote = canceled > 0
+        ? ` <span style="color:#aaa;">· 대사 취소 ${canceled}건(집계 제외)</span>`
+        : '';
+    const tabs = ['ALL', ...sources].map(source => `<button type="button" class="sub-tab-btn${source === _overseasTradeStrategy ? ' active' : ''}"
+        data-trade-strategy="${escapeHtml(source)}">${source === 'ALL' ? '전체' : escapeHtml(_overseasSourceLabel(source))}</button>`).join('');
+    const sections = OVERSEAS_TRADE_SECTIONS.map(section => {
+        const dateKey = section.status === 'SOLD' ? 'sell_date' : 'buy_date';
+        const rows = trades.filter(trade => trade.status === section.status)
+            .sort((a, b) => String(b[dateKey] || '').localeCompare(String(a[dateKey] || '')) || b.id - a.id);
+        return { ...section, rows };
+    }).filter(({ status, rows }) => rows.length || status !== 'CANCELED');
+
+    resultDiv.innerHTML = `
+        <div class="card">
+            <h3>USD 성과 요약 <span style="color:#aaa;font-size:0.85rem;">비용 0.25%/side 반영</span></h3>
+            <div class="sub-nav-container">${tabs}</div>
+            <p>총 ${_formatNumber(summary.total_trades)}건 · 청산 ${_formatNumber(summary.sold_trades)}건
+               · 승률 ${Number(summary.win_rate) || 0}% · 평균 수익률 ${Number(summary.avg_return) || 0}%${canceledNote}</p>
+        </div>
+        ${sections.map(({ status, title, rows }) => `
+        <div class="card" data-trade-section="${status}">
+            <h3>${title} <span style="color:#aaa;font-size:0.85rem;">${rows.length}건</span></h3>
+            <div class="table-container"><table class="data-table">
+                <thead><tr><th>심볼</th><th>거래소</th><th>매수일</th><th>매수가</th><th>수량</th>${
+                    status === 'SOLD' ? '<th>매도일</th><th>매도가</th><th>수익률</th>' : ''
+                }<th>전략</th><th>버전 / 설정</th></tr></thead>
+                <tbody></tbody>
+            </table></div>
+            <div id="overseas-trades-${status}-pagination" class="pagination-wrap"></div>
+        </div>`).join('')}
+    `;
+    sections.forEach(({ status, rows, empty }) => {
+        const key = `overseas-trades-${status}`;
+        const page = window.Paginator
+            ? window.Paginator.paginate(key, rows, `${key}-pagination`, _renderOverseasTrades)
+            : rows;
+        resultDiv.querySelector(`[data-trade-section="${status}"] tbody`).innerHTML =
+            page.map(trade => _overseasTradeRow(trade, status)).join('')
+            || `<tr><td colspan="${status === 'SOLD' ? 10 : 7}">${empty}</td></tr>`;
+    });
+    resultDiv.querySelectorAll('[data-trade-strategy]').forEach(button => {
+        button.addEventListener('click', () => _selectOverseasTradeStrategy(button.dataset.tradeStrategy));
+    });
+    if (typeof ValuationBadge !== 'undefined') ValuationBadge.attachToRows(resultDiv, 'overseas');
 }
 
 async function loadOverseasTrades() {
@@ -487,38 +588,8 @@ async function loadOverseasTrades() {
             return;
         }
 
-        const canceled = Number(summary.canceled_trades) || 0;
-        // 취소분은 total 에서 이미 빠져 있다(성과 분모 오염 방지) — 별도로만 밝힌다.
-        const canceledNote = canceled > 0
-            ? ` <span style="color:#aaa;">· 대사 취소 ${canceled}건(집계 제외)</span>`
-            : '';
-        const body = trades.map(trade => `
-            <tr${String(trade.status) === 'CANCELED' ? ' style="opacity:0.55;"' : ''}>
-                <td data-valuation-code="${escapeHtml(trade.symbol || '')}">${overseasStockLink(trade.symbol, escapeHtml(trade.symbol || '-'), trade.exchange)}</td>
-                <td>${escapeHtml(trade.exchange || '-')}</td>
-                <td>${escapeHtml(trade.buy_date || '-')}</td>
-                <td>${_formatUsd(trade.buy_price)}</td>
-                <td>${_formatNumber(trade.qty)}</td>
-                <td>${escapeHtml(trade.sell_date || '-')}</td>
-                <td>${trade.sell_price ? _formatUsd(trade.sell_price) : '-'}</td>
-                <td>${_overseasReturnCell(trade)}</td>
-                <td>${escapeHtml(_overseasTradeStatusLabel(trade.status))}</td>
-                <td>${escapeHtml(_overseasSourceLabel(trade.source))}</td>
-                <td>${escapeHtml(trade.strategy_version || '-')} / ${escapeHtml(trade.config_hash || '-')}</td>
-            </tr>
-        `).join('');
-        resultDiv.innerHTML = `
-            <div class="card">
-                <h3>USD 성과 요약 <span style="color:#aaa;font-size:0.85rem;">비용 0.25%/side 반영</span></h3>
-                <p>총 ${_formatNumber(summary.total_trades)}건 · 청산 ${_formatNumber(summary.sold_trades)}건
-                   · 승률 ${Number(summary.win_rate) || 0}% · 평균 수익률 ${Number(summary.avg_return) || 0}%${canceledNote}</p>
-                <table class="data-table">
-                    <thead><tr><th>심볼</th><th>거래소</th><th>매수일</th><th>매수가</th><th>수량</th><th>매도일</th><th>매도가</th><th>수익률</th><th>상태</th><th>구분</th><th>버전 / 설정</th></tr></thead>
-                    <tbody>${body || '<tr><td colspan="11">거래 기록이 없습니다.</td></tr>'}</tbody>
-                </table>
-            </div>
-        `;
-        if (typeof ValuationBadge !== 'undefined') ValuationBadge.attachToRows(resultDiv, 'overseas');
+        _overseasLedger = { summary, trades };
+        _renderOverseasTrades();
     } catch (e) {
         console.error('[overseas] 통신 오류', e);
         showError(resultDiv, e.name === 'AbortError' ? '요청 시간이 초과되었습니다.' : '통신 오류가 발생했습니다.');
