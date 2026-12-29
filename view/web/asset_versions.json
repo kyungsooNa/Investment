@@ -108,8 +108,8 @@
     "sha256": "f843605edcf4062f4a9442c895cb536ac07ec565ec4ff3829dffa68d23d30e12"
   },
   "js/ranking.js": {
-    "version": 12,
-    "sha256": "ac0acbd7892aede643da1e3bf0afa5da82b26696172ff1981c6b17d2f03d6039"
+    "version": 13,
+    "sha256": "d574afc6e0e4cdffb21e74a57d15ad6dc9b308db08ab8db25ff9a328667a0d0a"
   },
   "js/scheduler.js": {
     "version": 17,

@@ -10,6 +10,12 @@ let _rankingAIAnalysisState = { loading: false, result: null, error: null };
 let _rankingPeriodDays = 5;
 let _rankingPeriodMetric = 'amount';
 
+// 미국 랭킹과 같은 5분 주기.
+const RANKING_REFRESH_MS = 5 * 60 * 1000;
+// 장중에 순위·시세가 바뀌는 탭. 나머지는 마감 후 하루 한 번 집계하므로 차트만 다시 받는다.
+const RANKING_INTRADAY_CATEGORIES = ['rise', 'fall', 'volume', 'trading_value'];
+let _rankingRefreshTimer = null;
+
 const _investorTypeFields = {
     'foreign': { pbmn: 'frgn_ntby_tr_pbmn', qty: 'frgn_ntby_qty', isMil: true, label: '외인' },
     'inst':    { pbmn: 'orgn_ntby_tr_pbmn', qty: 'orgn_ntby_qty', isMil: true, label: '기관' },
@@ -135,6 +141,50 @@ async function loadRanking(category) {
         } else {
             div.innerHTML = "오류: " + e;
         }
+    }
+}
+
+function startRankingAutoRefresh() {
+    clearInterval(_rankingRefreshTimer);  // pjax 재진입 시 타이머가 겹쳐 걸리지 않게 한다.
+    _rankingRefreshTimer = setInterval(_rankingRefreshTick, RANKING_REFRESH_MS);
+}
+
+/** 국내 정규장이면 보던 탭의 표와 차트를 로딩 표시 없이 갱신한다. 실패하면 기존 표를 둔다. */
+async function _rankingRefreshTick() {
+    // pjax 로 다른 화면에 가 있으면 스스로 멈춘다 (타이머는 문서를 떠나도 계속 돈다).
+    if (!document.getElementById('ranking-result')) {
+        clearInterval(_rankingRefreshTimer);
+        _rankingRefreshTimer = null;
+        return;
+    }
+    const category = _rankingCurrentCategory;
+    // 테마 탭은 1분마다 스스로 갱신한다.
+    if (document.hidden || category === 'theme_leaders') return;
+
+    try {
+        const status = await (await fetchWithTimeout('/api/status')).json();
+        if (!status.market_open) return;
+
+        let data = null;
+        if (RANKING_INTRADAY_CATEGORIES.includes(category)) {
+            const json = await (await fetchWithTimeout(`/api/ranking/${category}`)).json();
+            if (json.rt_cd !== '0' || !json.data?.length) return;
+            data = json.data;
+        }
+        // 조회하는 동안 화면을 떠났거나 탭을 바꿨으면 늦게 온 응답을 버린다.
+        const div = document.getElementById('ranking-result');
+        if (!div || _rankingCurrentCategory !== category) return;
+
+        if (!data) {
+            if (typeof Sparkline !== 'undefined') Sparkline.attachToRows(div, 'domestic');
+            return;
+        }
+        const scrollLeft = div.querySelector('.table-container')?.scrollLeft || 0;
+        _rankingData = data;
+        renderRankingTable();
+        div.querySelector('.table-container').scrollLeft = scrollLeft;
+    } catch (e) {
+        console.error('[ranking] 자동 갱신 오류', e);
     }
 }
 

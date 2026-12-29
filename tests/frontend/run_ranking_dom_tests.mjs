@@ -220,4 +220,125 @@ test("테마 주도주 종목에 밸류에이션 배지를 붙인다", async () 
     "주도주 목록에 국내 배지를 붙여야 함");
 });
 
+/* ── 5분 자동 갱신 (국내 정규장에만) ── */
+
+const SAMSUNG = { data_rank: "1", stck_shrn_iscd: "005930", hts_kor_isnm: "삼성전자", stck_prpr: "70000", prdy_ctrt: "1.2", acml_vol: "1000000" };
+const HYNIX = { ...SAMSUNG, stck_shrn_iscd: "000660", hts_kor_isnm: "SK하이닉스", stck_prpr: "190000" };
+
+/** 자동 갱신 타이머를 가로채고, 첫 표까지 그린 창을 돌려준다. */
+function makeTimedWindow(category = "volume") {
+  const window = makeWindow();
+  const state = { open: true, ranking: { rt_cd: "0", data: [HYNIX] }, urls: [], intervals: [], cleared: [], charts: 0 };
+  Object.defineProperty(window.document, "hidden", { value: false, configurable: true });
+  window.setInterval = (fn, ms) => { state.intervals.push({ fn, ms }); return state.intervals.length; };
+  window.clearInterval = (id) => { state.cleared.push(id); };
+  window.Sparkline = { attachToRows: () => { state.charts += 1; } };
+  window.fetchWithTimeout = async (url) => {
+    state.urls.push(url);
+    const body = url === "/api/status" ? { market_open: state.open } : await state.ranking;
+    return { ok: true, status: 200, json: async () => body };
+  };
+  window.eval(`_rankingCurrentCategory = "${category}"; renderRankingTable();`);
+  window.startRankingAutoRefresh();
+  state.charts = 0;
+  state.tick = () => state.intervals.at(-1).fn();
+  state.result = window.document.getElementById("ranking-result");
+  return { window, state };
+}
+
+test("랭킹 화면은 5분 타이머를 하나만 걸고 화면을 열 때 시작한다", () => {
+  const { window, state } = makeTimedWindow();
+  assert(state.intervals.length === 1 && state.intervals[0].ms === 300000, "5분 타이머가 있어야 함");
+  window.startRankingAutoRefresh();
+  assert(state.cleared.includes(1), "다시 들어오면 이전 타이머를 지워야 함");
+  assert(TEMPLATE.includes("startRankingAutoRefresh();"), "화면을 열 때 타이머를 시작해야 함");
+});
+
+for (const category of ["rise", "fall", "volume", "trading_value"]) {
+  test(`장중이면 ${category} 표와 차트를 로딩 표시 없이 함께 갱신한다`, async () => {
+    const { window, state } = makeTimedWindow(category);
+    let skeleton = false;
+    window._showRankingSkeleton = () => { skeleton = true; };
+    await state.tick();
+    assert(state.urls.join(",") === `/api/status,/api/ranking/${category}`, `조회 주소 오류 (${state.urls})`);
+    assert(state.result.textContent.includes("SK하이닉스"), "새 표가 보여야 함");
+    assert(state.charts === 1, "차트도 다시 받아야 함");
+    assert(!skeleton, "자동 갱신으로 화면이 깜빡이면 안 됨");
+  });
+}
+
+test("자동 갱신은 정렬·페이지·가로 스크롤·AI 분석 결과를 유지한다", async () => {
+  const { window, state } = makeTimedWindow();
+  window.eval(`_rankingSortState = { key: "price", dir: "desc" };
+    _rankingAIAnalysisState = { loading: false, result: { analysis: "분석내용" }, error: null }; renderRankingTable();`);
+  let reset = false;
+  window.Paginator = { reset: () => { reset = true; }, paginate: (key, data) => data };
+  state.result.querySelector(".table-container").scrollLeft = 120;
+  await state.tick();
+  assert(!reset, "보던 페이지를 유지해야 함");
+  assert(state.result.querySelector("th.sort-desc").textContent === "현재가", "정렬을 유지해야 함");
+  assert(state.result.textContent.includes("분석내용"), "AI 분석 결과를 유지해야 함");
+  assert(state.result.querySelector(".table-container").scrollLeft === 120, "가로 스크롤을 유지해야 함");
+});
+
+for (const category of ["investor_period", "investor_buy", "newhigh", "minervini_stage2", "ytd"]) {
+  test(`마감 후 집계하는 ${category} 탭은 장중에 차트만 갱신한다`, async () => {
+    const { state } = makeTimedWindow(category);
+    await state.tick();
+    assert(state.urls.join(",") === "/api/status", "표를 다시 조회할 필요가 없음");
+    assert(state.charts === 1, "차트는 갱신해야 함");
+  });
+}
+
+test("장외에는 갱신하지 않고 개장하면 갱신한다", async () => {
+  const { state } = makeTimedWindow();
+  state.open = false;
+  await state.tick();
+  assert(state.urls.join(",") === "/api/status" && state.charts === 0, "장외에는 표와 차트를 조회하면 안 됨");
+  state.open = true;
+  await state.tick();
+  assert(state.result.textContent.includes("SK하이닉스"), "개장 후 갱신되어야 함");
+});
+
+test("숨은 탭과 자체 갱신하는 테마 탭은 건너뛴다", async () => {
+  const { window, state } = makeTimedWindow();
+  window.eval('_rankingCurrentCategory = "theme_leaders"');
+  await state.tick();
+  window.eval('_rankingCurrentCategory = "volume"');
+  Object.defineProperty(window.document, "hidden", { value: true, configurable: true });
+  await state.tick();
+  assert(state.urls.length === 0, "조회하면 안 됨");
+});
+
+test("다른 화면으로 이동하면 자동 갱신 타이머를 멈춘다", async () => {
+  const { state } = makeTimedWindow();
+  state.result.remove();
+  await state.tick();
+  assert(state.urls.length === 0 && state.cleared.includes(1), "타이머를 멈춰야 함");
+});
+
+test("자동 갱신이 실패하거나 비어 있으면 기존 표를 유지한다", async () => {
+  const { state } = makeTimedWindow();
+  for (const ranking of [{ rt_cd: "1", msg1: "실패" }, { rt_cd: "0", data: [] }]) {
+    state.ranking = ranking;
+    await state.tick();
+    assert(state.result.textContent.includes("삼성전자"), "기존 표를 유지해야 함");
+  }
+  state.ranking = Promise.reject(new Error("network"));
+  await state.tick();
+  assert(state.result.textContent.includes("삼성전자"), "통신 오류에도 기존 표를 유지해야 함");
+});
+
+test("자동 갱신 중 탭을 바꾸면 늦게 온 응답을 버린다", async () => {
+  const { window, state } = makeTimedWindow();
+  let release;
+  state.ranking = new Promise((done) => { release = done; });
+  const pending = state.tick();
+  await new Promise((done) => setTimeout(done, 0));
+  window.eval('_rankingCurrentCategory = "rise"');
+  release({ rt_cd: "0", data: [HYNIX] });
+  await pending;
+  assert(!state.result.textContent.includes("SK하이닉스"), "이전 탭의 응답을 그리면 안 됨");
+});
+
 await run();
