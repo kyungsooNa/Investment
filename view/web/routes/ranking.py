@@ -338,6 +338,35 @@ async def get_domestic_heatmap(
     }
 
 
+_INTRADAY_RANKING_CATEGORIES = ("rise", "fall", "volume", "trading_value")
+# 이 시간 안에 갱신된 기본 랭킹은 그대로 쓴다. 장중 알림 태스크가 돌고 있으면 KIS 추가 호출이 거의 없다.
+_INTRADAY_RANKING_MIN_INTERVAL_SEC = 60
+
+
+async def _refresh_intraday_ranking(ctx, category: str):
+    """장중이면 기본 랭킹을 갱신한다. 거래대금은 갱신된 실시간 순위를 반환한다.
+
+    나머지 카테고리는 handle_get_top_stocks 가 같은 캐시를 읽지만, 거래대금은
+    마감 후 투자자 집계를 읽으므로 장중에 전일 순위가 나오지 않게 여기서 바꿔 준다.
+    """
+    ranking_task = getattr(ctx, "ranking_task", None)
+    if category not in _INTRADAY_RANKING_CATEGORIES or not ranking_task:
+        return None
+    try:
+        if not await ctx.is_market_open_now():
+            return None
+        await ranking_task.refresh_basic_ranking(
+            notify=False, min_interval_sec=_INTRADAY_RANKING_MIN_INTERVAL_SEC
+        )
+    except Exception as exc:
+        ctx.logger.warning(f"장중 기본 랭킹 갱신 실패 — 기존 데이터를 쓴다: {exc}")
+        return None
+    if category != "trading_value":
+        return None
+    live = ranking_task.get_basic_ranking_cache(category)
+    return live if live and live.rt_cd == ErrorCode.SUCCESS.value and live.data else None
+
+
 @router.get("/ranking/{category}")
 async def get_ranking(category: str):
     """랭킹 조회 (rise/fall/volume/trading_value/foreign_buy/foreign_sell/inst_buy/inst_sell/prsn_buy/prsn_sell)."""
@@ -349,7 +378,9 @@ async def get_ranking(category: str):
     if category not in valid:
         raise HTTPException(status_code=400, detail=f"category는 {', '.join(valid)} 중 하나여야 합니다.")
 
-    resp = await ctx.stock_query_service.handle_get_top_stocks(category)
+    resp = await _refresh_intraday_ranking(ctx, category)
+    if resp is None:
+        resp = await ctx.stock_query_service.handle_get_top_stocks(category)
 
     ctx.pm.log_timer(f"get_ranking({category})", t_start)
     if resp and resp.rt_cd == ErrorCode.SUCCESS.value:

@@ -2,7 +2,7 @@
 랭킹/시가총액 관련 테스트 (ranking.html, marketcap.html).
 """
 import pytest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from common.types import ResCommonResponse
 
 
@@ -172,6 +172,80 @@ async def test_get_ranking_failure(web_client, mock_web_ctx):
     response = web_client.get("/api/ranking/rise")
     assert response.status_code == 200
     assert response.json()["rt_cd"] == "1"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("category", ["rise", "fall", "volume"])
+async def test_get_ranking_refreshes_basic_cache_during_market(web_client, mock_web_ctx, category):
+    """장중에는 저장된 기본 랭킹을 최신으로 갱신한 뒤 반환한다."""
+    calls = []
+
+    async def refresh(**kwargs):
+        calls.append(kwargs)
+
+    async def top_stocks(cat):
+        assert calls, "조회 전에 기본 랭킹을 갱신해야 함"
+        return ResCommonResponse(rt_cd="0", msg1="OK", data=[{"name": cat}])
+
+    mock_web_ctx.is_market_open_now.return_value = True
+    mock_web_ctx.ranking_task.refresh_basic_ranking = refresh
+    mock_web_ctx.stock_query_service.handle_get_top_stocks.side_effect = top_stocks
+
+    response = web_client.get(f"/api/ranking/{category}")
+
+    assert response.json()["data"] == [{"name": category}]
+    assert calls == [{"notify": False, "min_interval_sec": 60}]
+
+
+@pytest.mark.asyncio
+async def test_get_ranking_trading_value_uses_live_ranking_during_market(web_client, mock_web_ctx):
+    """장중 거래대금은 전일 마감 집계가 아니라 방금 갱신한 실시간 순위다."""
+    mock_web_ctx.is_market_open_now.return_value = True
+    mock_web_ctx.ranking_task.refresh_basic_ranking = AsyncMock()
+    mock_web_ctx.ranking_task.get_basic_ranking_cache = MagicMock(return_value=ResCommonResponse(
+        rt_cd="0", msg1="OK", data=[{"name": "실시간"}]
+    ))
+
+    response = web_client.get("/api/ranking/trading_value")
+
+    assert response.json()["data"] == [{"name": "실시간"}]
+    mock_web_ctx.stock_query_service.handle_get_top_stocks.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("live", [
+    None,
+    ResCommonResponse(rt_cd="1", msg1="실패", data=None),
+    ResCommonResponse(rt_cd="0", msg1="OK", data=[]),
+])
+async def test_get_ranking_trading_value_falls_back_without_live_data(web_client, mock_web_ctx, live):
+    """실시간 순위가 없으면 기존 마감 집계로 되돌아간다."""
+    mock_web_ctx.is_market_open_now.return_value = True
+    mock_web_ctx.ranking_task.refresh_basic_ranking = AsyncMock()
+    mock_web_ctx.ranking_task.get_basic_ranking_cache = MagicMock(return_value=live)
+    mock_web_ctx.stock_query_service.handle_get_top_stocks.return_value = ResCommonResponse(
+        rt_cd="0", msg1="OK", data=[{"name": "마감"}]
+    )
+
+    assert web_client.get("/api/ranking/trading_value").json()["data"] == [{"name": "마감"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("category,market_open", [
+    ("rise", False), ("trading_value", False), ("foreign_buy", True),
+])
+async def test_get_ranking_does_not_refresh_closed_market_or_investor(
+    web_client, mock_web_ctx, category, market_open,
+):
+    """장외이거나 마감 후에만 집계되는 투자자 랭킹이면 KIS 재조회를 하지 않는다."""
+    mock_web_ctx.is_market_open_now.return_value = market_open
+    mock_web_ctx.ranking_task.refresh_basic_ranking = AsyncMock()
+    mock_web_ctx.stock_query_service.handle_get_top_stocks.return_value = ResCommonResponse(
+        rt_cd="0", msg1="OK", data=[{"name": "A"}]
+    )
+
+    assert web_client.get(f"/api/ranking/{category}").json()["rt_cd"] == "0"
+    mock_web_ctx.ranking_task.refresh_basic_ranking.assert_not_awaited()
 
 
 @pytest.mark.asyncio
