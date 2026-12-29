@@ -2,6 +2,7 @@
 미국장 시가총액/랭킹 API 엔드포인트 (overseas_marketcap.html).
 """
 import asyncio
+from datetime import date
 from fastapi import APIRouter, HTTPException, Query, Response
 from services.overseas_market_stats_service import RANKING_CATEGORIES
 from view.web.api_common import _get_ctx
@@ -111,6 +112,21 @@ async def get_overseas_trades():
         "msg1": "미국주식 거래 기록 조회 성공",
         "data": {"summary": ledger.get_summary(), "trades": ledger.get_all_trades()},
     }
+
+
+@router.get("/overseas/benchmark")
+async def get_overseas_benchmark(start: date):
+    """미국장 모의투자 수익률 차트의 S&P 500 비교선 — [[미국 거래일, 종가], ...]."""
+    ctx = _get_ctx()
+    if not is_market_enabled(ctx, "overseas_us"):
+        raise HTTPException(
+            status_code=400,
+            detail="S&P 500 비교선은 overseas_us가 enabled된 run에서만 사용할 수 있습니다.",
+        )
+    data = await ctx.sparkline_service.get_sp500_daily(start.isoformat())
+    if not data:
+        return {"rt_cd": "1", "msg1": "S&P 500 조회 실패", "data": []}
+    return {"rt_cd": "0", "msg1": "", "data": data}
 
 
 @router.post("/overseas/trades/reconcile")

@@ -76,8 +76,8 @@
     "sha256": "359789ee25619c02c06c8cda0649926bc2ab46bfdb91cfdac500c221c645ccea"
   },
   "js/overseas.js": {
-    "version": 19,
-    "sha256": "79245173c49e0bd9a1dc0f80bb4d1758ee31778c46e078a5e3b60c2819f9fdfa"
+    "version": 20,
+    "sha256": "e33918c9f3f920764bba91f826af3fa2ff06bc3cb83aa887d7d6d4ab34e96256"
   },
   "js/overseas_autocomplete.js": {
     "version": 3,

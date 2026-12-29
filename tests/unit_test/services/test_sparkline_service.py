@@ -170,3 +170,36 @@ async def test_overseas_failed_batch_keeps_the_others():
     data = await service.get_overseas([f"T{i}" for i in range(21)])
 
     assert list(data) == ["T20"]
+
+
+def _index_payload():
+    return {"chart": {"result": [{
+        "meta": {"gmtoffset": -18000},
+        # 2026-12-28·29 뉴욕 09:30, 마지막은 값이 비어 있는 거래일
+        "timestamp": [1798468200, 1798554600, 1798641000],
+        "indicators": {"quote": [{"close": [7418.97, 7393.4, None]}]},
+    }]}}
+
+
+async def test_sp500_daily_returns_us_dates_and_is_cached():
+    service, fetcher, clock = _service(lambda url, params: _index_payload())
+
+    points = await service.get_sp500_daily("2026-12-28")
+    again = await service.get_sp500_daily("2026-12-28")
+
+    assert points == again == [["2026-12-28", 7418.97], ["2026-12-29", 7393.4]]
+    assert len(fetcher.calls) == 1
+    url, params = fetcher.calls[0]
+    assert "GSPC" in url
+    assert (params["period1"], params["interval"]) == (1798416000, "1d")
+    assert params["period2"] > params["period1"]
+
+    clock.now += 241
+    await service.get_sp500_daily("2026-12-28")
+    assert len(fetcher.calls) == 2
+
+
+async def test_sp500_daily_failure_returns_empty():
+    service, _, _ = _service(lambda url, params: RuntimeError("429"))
+
+    assert await service.get_sp500_daily("2026-12-28") == []
