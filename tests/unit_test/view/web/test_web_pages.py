@@ -112,6 +112,8 @@ def test_pages_render_success_no_login(web_client, mock_web_ctx):
             assert 'data-view-market="overseas_us"' in response.text
             assert 'href="/overseas-virtual" class="active">모의투자 기록</a>' in response.text
             assert 'id="overseas-trades-result"' in response.text
+            assert 'id="overseas-yield-chart"' in response.text
+            assert "npm/chart.js" in response.text
             assert 'id="overseas-panel-orders"' not in response.text
             assert "/static/js/overseas.js" in response.text
         elif path == "/overseas-marketcap":

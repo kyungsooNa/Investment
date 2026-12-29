@@ -1257,4 +1257,75 @@ test("미국장 거래가 많으면 표마다 따로 페이지를 나눈다", as
   assert(rows("SOLD") === 20, "전략을 바꾸면 첫 페이지부터 보여야 함");
 });
 
+/* ── 누적 평균 수익률 차트 ── */
+
+async function makeYieldWindow({ trades = LEDGER, chartLibrary = true, panel = true } = {}) {
+  const window = makeWindow();
+  const charts = [];
+  if (panel) {
+    window.document.body.insertAdjacentHTML("afterbegin",
+      '<div id="overseas-yield-panel" style="display:none"><div id="overseas-yield-chart"></div></div>');
+  }
+  window.HTMLCanvasElement.prototype.getContext = () => ({});
+  if (chartLibrary) {
+    window.Chart = class {
+      constructor(_ctx, config) { Object.assign(this, config); this.destroyed = false; charts.push(this); }
+      destroy() { this.destroyed = true; }
+    };
+  }
+  const state = { trades };
+  window.fetchWithTimeout = async (url) => url.includes("/api/market-mode")
+    ? { ok: true, json: async () => ({ enabled_market_modes: ["overseas_us"] }) }
+    : tradesResponse(LEDGER_SUMMARY, state.trades);
+  await window.loadOverseasTrades();
+  const pick = (label) => Array.from(window.document.querySelectorAll("[data-trade-strategy]"))
+    .find((el) => el.textContent === label).click();
+  return { window, charts, state, pick, panel: window.document.getElementById("overseas-yield-panel") };
+}
+const utcDay = (y, m, d) => Date.UTC(y, m - 1, d) / 86400000;
+const points = (dataset) => JSON.stringify(dataset.data.map(({ x, y }) => [x, y]));
+
+test("수익률 차트는 매도 거래의 누적 평균을 미국 거래일별로 그리고 요약과 같은 값으로 끝난다", async () => {
+  const sold = (id, sell_date, return_rate, source = VBO) => tradeRow({ id, source, status: "SOLD", sell_date, return_rate });
+  const { charts, panel } = await makeYieldWindow({ trades: [
+    sold(3, "2026-08-18 23:00:00", -1, RSI),
+    // 한국시간 자정을 넘긴 청산과 새벽 청산은 같은 미국 거래일이다 (토요일 새벽 = 금요일 장).
+    sold(1, "2026-08-14 23:40:00", 10),
+    sold(2, "2026-08-15 04:50:00", -4),
+    LEDGER[2], LEDGER[3],
+  ] });
+  assert(panel.style.display !== "none", "차트 영역이 보여야 함");
+  assert(charts.length === 1, `차트는 하나여야 함 (${charts.length})`);
+  const [all, vbo, rsi] = charts[0].data.datasets;
+  assert(charts[0].data.datasets.length === 3, "전체와 청산이 있는 전략만 그려야 함");
+  assert([all, vbo, rsi].map((d) => d.label).join() === "전체,LarryWilliamsVBO,RSI2Pullback", "계열 이름 오류");
+  assert(points(all) === JSON.stringify([[utcDay(2026, 8, 14), 3], [utcDay(2026, 8, 18), 1.67]]), `전체 누적 오류 (${points(all)})`);
+  assert(points(vbo) === JSON.stringify([[utcDay(2026, 8, 14), 3]]), `전략 누적 오류 (${points(vbo)})`);
+});
+
+test("전략을 고르면 그 전략만 같은 색으로 다시 그리고 이전 차트를 정리한다", async () => {
+  const { charts, pick, window } = await makeYieldWindow();
+  const color = charts[0].data.datasets.find((d) => d.label === "LarryWilliamsVBO").borderColor;
+  pick("LarryWilliamsVBO");
+  assert(charts[0].destroyed && charts.length === 2, "이전 차트를 정리하고 새로 그려야 함");
+  const { datasets } = charts[1].data;
+  assert(datasets.length === 1 && datasets[0].borderColor === color, "고른 전략만 같은 색으로 그려야 함");
+  assert(window.currentCharts.length === 1 && window.currentCharts[0] === charts[1], "화면 이동 때 정리되도록 현재 차트만 등록해야 함");
+  pick("RSI2Pullback");
+  assert(charts.length === 2 && charts[1].destroyed, "청산이 없으면 차트를 그리지 않아야 함");
+  assert(window.document.getElementById("overseas-yield-chart").textContent.includes("매도 완료된 거래가 없"), "이유를 안내해야 함");
+});
+
+test("차트를 못 그려도 거래 표는 보이고 기록이 없으면 차트 영역을 숨긴다", async () => {
+  const noLibrary = await makeYieldWindow({ chartLibrary: false });
+  assert(noLibrary.panel.textContent.includes("불러오지 못했습니다"), "차트 실패를 안내해야 함");
+  assert(noLibrary.window.document.querySelectorAll("[data-trade-section]").length === 3, "표는 그대로 보여야 함");
+  const { charts, state, panel, window } = await makeYieldWindow();
+  state.trades = [];
+  await window.loadOverseasTrades();
+  assert(panel.style.display === "none" && charts[0].destroyed, "기록이 없으면 옛 차트가 남으면 안 됨");
+  const noPanel = await makeYieldWindow({ panel: false });
+  assert(noPanel.charts.length === 0, "차트 영역이 없는 화면에서는 그리지 않아야 함");
+});
+
 await run();

@@ -492,20 +492,123 @@ function _overseasTradeRow(trade, status) {
         </tr>`;
 }
 
+// 첫 색은 전체, 나머지는 원장의 전략 순서대로 — 탭을 바꿔도 전략의 색은 그대로다.
+const OVERSEAS_YIELD_COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+let _overseasYieldChart = null;
+
+/** 미국 거래일별 누적 평균 수익률. 마지막 값은 성과 요약의 평균 수익률과 같다. */
+function _overseasYieldPoints(trades) {
+    const byDay = new Map();
+    trades.filter(trade => trade.status === 'SOLD' && trade.sell_date).forEach(trade => {
+        // 원장은 한국시간이라 한 거래일이 자정을 넘는다 — 12시간을 빼면 미국 거래일이 된다.
+        const time = Date.parse(`${String(trade.sell_date).replace(' ', 'T')}Z`) - 12 * 3600000;
+        const day = Math.floor(time / 86400000);
+        byDay.set(day, [...(byDay.get(day) || []), Number(trade.return_rate) || 0]);
+    });
+    let sum = 0;
+    let count = 0;
+    return [...byDay.keys()].sort((a, b) => a - b).map(x => {
+        byDay.get(x).forEach(rate => { sum += rate; count += 1; });
+        return { x, y: Math.round(sum / count * 100) / 100, count };
+    });
+}
+
+function _destroyOverseasYieldChart() {
+    if (!_overseasYieldChart) return;
+    window.currentCharts = (window.currentCharts || []).filter(chart => chart !== _overseasYieldChart);
+    _overseasYieldChart.destroy();
+    _overseasYieldChart = null;
+}
+
+function _renderOverseasYieldChart() {
+    _destroyOverseasYieldChart();
+    const container = document.getElementById('overseas-yield-chart');
+    if (!container) return;
+    document.getElementById('overseas-yield-panel').style.display = '';
+
+    const trades = _overseasLedger.trades;
+    const datasets = ['ALL', ..._overseasTradeSources(trades)].map((source, index) => {
+        const isAll = source === 'ALL';
+        const color = OVERSEAS_YIELD_COLORS[index % OVERSEAS_YIELD_COLORS.length];
+        return {
+            source,
+            label: isAll ? '전체' : _overseasSourceLabel(source),
+            data: _overseasYieldPoints(isAll ? trades : trades.filter(trade => (trade.source || '') === source)),
+            borderColor: color,
+            backgroundColor: color,
+            borderWidth: isAll ? 3 : 2,
+            pointRadius: 3,
+        };
+    }).filter(({ source, data }) => data.length
+        && (_overseasTradeStrategy === 'ALL' || source === _overseasTradeStrategy));
+
+    if (!datasets.length || typeof window.Chart !== 'function') {
+        container.innerHTML = `<div class="virtual-chart-empty">${datasets.length
+            ? '차트를 불러오지 못했습니다.' : '매도 완료된 거래가 없어 표시할 차트가 없습니다.'}</div>`;
+        return;
+    }
+
+    container.innerHTML = '<div class="virtual-mini-chart-canvas"><canvas role="img" aria-label="누적 평균 수익률 차트"></canvas></div>';
+    const days = datasets.flatMap(({ data }) => data.map(({ x }) => x));
+    const dayLabel = day => new Date(day * 86400000).toISOString().slice(5, 10);
+    _overseasYieldChart = new window.Chart(container.querySelector('canvas').getContext('2d'), {
+        type: 'line',
+        data: { datasets },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            interaction: { mode: 'nearest', axis: 'x', intersect: false },
+            scales: {
+                // 거래가 없던 기간도 실제 간격대로 보이도록 날짜를 숫자 축에 놓는다.
+                x: {
+                    type: 'linear',
+                    min: Math.min(...days) - 1,
+                    max: Math.max(...days) + 1,
+                    grid: { display: false },
+                    ticks: { precision: 0, maxTicksLimit: 8, maxRotation: 0, callback: dayLabel },
+                },
+                y: {
+                    suggestedMin: 0,
+                    suggestedMax: 0,
+                    grid: { color: ctx => ctx.tick.value === 0 ? 'rgba(128,128,128,0.8)' : 'rgba(128,128,128,0.2)' },
+                    ticks: { maxTicksLimit: 7, callback: value => `${value.toFixed(1)}%` },
+                },
+            },
+            plugins: {
+                legend: { display: datasets.length > 1, labels: { usePointStyle: true, boxHeight: 6 } },
+                tooltip: {
+                    callbacks: {
+                        title: items => items.length ? `${dayLabel(items[0].raw.x)} (미국 거래일)` : '',
+                        label: ({ dataset, raw }) => `${dataset.label} ${raw.y.toFixed(2)}% · 누적 ${raw.count}건`,
+                    },
+                },
+            },
+        },
+    });
+    window.currentCharts = window.currentCharts || [];
+    window.currentCharts.push(_overseasYieldChart);
+}
+
+function _overseasTradeSources(trades) {
+    return [...new Set(trades.map(trade => trade.source || ''))]
+        .sort((a, b) => (a === 'manual') - (b === 'manual') || a.localeCompare(b));
+}
+
 function _selectOverseasTradeStrategy(source) {
     _overseasTradeStrategy = source;
     if (window.Paginator) {
         OVERSEAS_TRADE_SECTIONS.forEach(({ status }) => window.Paginator.reset(`overseas-trades-${status}`));
     }
     _renderOverseasTrades();
+    _renderOverseasYieldChart();
 }
 
 function _renderOverseasTrades() {
     const resultDiv = document.getElementById('overseas-trades-result');
     if (!resultDiv) return;
     const all = _overseasLedger.trades;
-    const sources = [...new Set(all.map(trade => trade.source || ''))]
-        .sort((a, b) => (a === 'manual') - (b === 'manual') || a.localeCompare(b));
+    const sources = _overseasTradeSources(all);
     if (!sources.includes(_overseasTradeStrategy)) _overseasTradeStrategy = 'ALL';
     const isAll = _overseasTradeStrategy === 'ALL';
     const trades = isAll ? all : all.filter(trade => (trade.source || '') === _overseasTradeStrategy);
@@ -563,6 +666,9 @@ async function loadOverseasTrades() {
     const resultDiv = document.getElementById('overseas-trades-result');
     if (!resultDiv) return;
     showLoading(resultDiv, '거래 기록 조회 중...');
+    _destroyOverseasYieldChart();
+    const yieldPanel = document.getElementById('overseas-yield-panel');
+    if (yieldPanel) yieldPanel.style.display = 'none';
 
     try {
         if (!await _ensureOverseasEnabled()) {
@@ -590,6 +696,7 @@ async function loadOverseasTrades() {
 
         _overseasLedger = { summary, trades };
         _renderOverseasTrades();
+        _renderOverseasYieldChart();
     } catch (e) {
         console.error('[overseas] 통신 오류', e);
         showError(resultDiv, e.name === 'AbortError' ? '요청 시간이 초과되었습니다.' : '통신 오류가 발생했습니다.');
