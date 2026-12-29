@@ -1,5 +1,9 @@
 {% extends "base.html" %}
 
+{% block head_scripts %}
+<script defer src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+{% endblock %}
+
 {% block content %}
 <div id="section-overseas-virtual" class="section">
     <div class="card">
@@ -13,6 +17,11 @@
             </button>
         </div>
     </div>
+    <div id="overseas-yield-panel" class="card" style="display:none">
+        <h3>누적 평균 수익률</h3>
+        <p class="small">매도 완료된 거래의 수익률을 미국 거래일 순서로 누적 평균한 값입니다. 비용을 반영하며, 보유 중인 종목은 제외합니다.</p>
+        <div id="overseas-yield-chart"></div>
+    </div>
     <div id="overseas-trades-result"></div>
     <div id="overseas-reconcile-result"></div>
 </div>
@@ -21,5 +30,5 @@
 {% block scripts %}
 <script src="/static/js/autocomplete.js?v=4"></script>
 <script src="/static/js/overseas_autocomplete.js?v=3"></script>
-<script src="/static/js/overseas.js?v=18"></script>
+<script src="/static/js/overseas.js?v=19"></script>
 {% endblock %}
