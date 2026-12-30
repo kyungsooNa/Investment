@@ -5,6 +5,7 @@ KIS 당일 분봉은 호출당 30개라 30종목이면 약 420콜이 들고, 그
 
 - 국내: 네이버 일중 차트(종목당 1콜, 1분봉). 시간외·NXT 체결이 섞여 있어 정규장만 남긴다.
 - 미국: Yahoo spark(20종목당 1콜, 5분봉).
+- S&P 500 일봉: Yahoo chart(1콜). 미국장 모의투자 수익률 차트의 비교선에 쓴다.
 
 둘 다 비공식 API 다. 실패한 종목은 결과에서 빠질 뿐 표 표시는 막지 않는다.
 """
@@ -12,13 +13,14 @@ import asyncio
 import logging
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Iterable, Optional
 
 import httpx
 
 _NAVER_URL = "https://api.stock.naver.com/chart/domestic/item/{code}"
 _YAHOO_URL = "https://query1.finance.yahoo.com/v7/finance/spark"
+_YAHOO_SP500_URL = "https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC"
 _YAHOO_BATCH_SIZE = 20  # 21개부터 HTTP 400
 _DOMESTIC_CODE = re.compile(r"[0-9A-Z]{6}")
 _OVERSEAS_SYMBOL = re.compile(r"[0-9A-Z.\-]{1,10}")
@@ -59,8 +61,8 @@ class SparklineService:
         self._clock = clock
         self._fetch_json = fetch_json
         # 시장별로 {코드: (만료 시각, 차트 또는 None)}
-        self._caches: dict[str, dict] = {"domestic": {}, "overseas": {}}
-        self._locks = {"domestic": asyncio.Lock(), "overseas": asyncio.Lock()}
+        self._caches: dict[str, dict] = {"domestic": {}, "overseas": {}, "sp500": {}}
+        self._locks = {name: asyncio.Lock() for name in self._caches}
 
     async def get_domestic(self, codes: Iterable[str]) -> dict:
         wanted = [code for code in dict.fromkeys(codes) if _DOMESTIC_CODE.fullmatch(code)]
@@ -69,6 +71,10 @@ class SparklineService:
     async def get_overseas(self, symbols: Iterable[str]) -> dict:
         wanted = [symbol for symbol in dict.fromkeys(symbols) if _OVERSEAS_SYMBOL.fullmatch(symbol)]
         return await self._get("overseas", wanted, _YAHOO_BATCH_SIZE, self._fetch_overseas)
+
+    async def get_sp500_daily(self, start: str) -> list:
+        """`start`(YYYY-MM-DD)부터의 S&P 500 [[미국 거래일, 종가], ...]. 실패하면 빈 목록."""
+        return (await self._get("sp500", [start], 1, self._fetch_sp500)).get(start, [])
 
     async def _get(self, market: str, wanted: list[str], batch_size: int, fetch_batch) -> dict:
         cache = self._caches[market]
@@ -159,6 +165,22 @@ class SparklineService:
             if close is not None and start <= ts <= end
         ]
         return self._chart(meta.get("previousClose"), points)
+
+    async def _fetch_sp500(self, client, batch: list[str]) -> dict:
+        start = datetime.strptime(batch[0], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        payload = await self._fetch_json(
+            client,
+            _YAHOO_SP500_URL,
+            {"period1": int(start.timestamp()), "period2": int(time.time()) + 86400, "interval": "1d"},
+        )
+        result = payload["chart"]["result"][0]
+        offset = result["meta"]["gmtoffset"]
+        closes = result["indicators"]["quote"][0]["close"]
+        return {batch[0]: [
+            [datetime.fromtimestamp(ts + offset, timezone.utc).strftime("%Y-%m-%d"), close]
+            for ts, close in zip(result["timestamp"], closes)
+            if close is not None
+        ]}
 
     @staticmethod
     def _chart(prev_close, points: list) -> Optional[dict]:

@@ -401,3 +401,30 @@ async def test_overseas_valuation_labels_failure_returns_empty(web_client, mock_
 
         assert response.status_code == 200
         assert response.json() == {"rt_cd": "1", "msg1": "미국주식 밸류에이션 라벨 조회 실패", "data": {}}
+
+
+async def test_sp500_benchmark_returns_daily_points(web_client, mock_web_ctx):
+    with patch("view.web.routes.overseas_market._get_ctx", return_value=mock_web_ctx):
+        _enable_overseas(mock_web_ctx)
+        mock_web_ctx.sparkline_service = MagicMock()
+        mock_web_ctx.sparkline_service.get_sp500_daily = AsyncMock(
+            return_value=[["2026-12-28", 7418.97]]
+        )
+
+        response = web_client.get("/api/overseas/benchmark?start=2026-12-28")
+
+        assert response.json() == {"rt_cd": "0", "msg1": "", "data": [["2026-12-28", 7418.97]]}
+        mock_web_ctx.sparkline_service.get_sp500_daily.assert_awaited_once_with("2026-12-28")
+        assert web_client.get("/api/overseas/benchmark?start=bad").status_code == 422
+
+
+async def test_sp500_benchmark_reports_missing_data(web_client, mock_web_ctx):
+    with patch("view.web.routes.overseas_market._get_ctx", return_value=mock_web_ctx):
+        _enable_overseas(mock_web_ctx)
+        mock_web_ctx.sparkline_service = MagicMock()
+        mock_web_ctx.sparkline_service.get_sp500_daily = AsyncMock(return_value=[])
+
+        assert web_client.get("/api/overseas/benchmark?start=2026-12-28").json()["rt_cd"] == "1"
+
+        mock_web_ctx.enabled_market_modes = ["domestic"]
+        assert web_client.get("/api/overseas/benchmark?start=2026-12-28").status_code == 400

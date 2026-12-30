@@ -495,6 +495,7 @@ function _overseasTradeRow(trade, status) {
 // 첫 색은 전체, 나머지는 원장의 전략 순서대로 — 탭을 바꿔도 전략의 색은 그대로다.
 const OVERSEAS_YIELD_COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
 let _overseasYieldChart = null;
+let _overseasBenchmark = [];  // S&P 500 [{ x: 미국 거래일, close }]
 
 /** 미국 거래일별 누적 평균 수익률. 마지막 값은 성과 요약의 평균 수익률과 같다. */
 function _overseasYieldPoints(trades) {
@@ -511,6 +512,41 @@ function _overseasYieldPoints(trades) {
         byDay.get(x).forEach(rate => { sum += rate; count += 1; });
         return { x, y: Math.round(sum / count * 100) / 100, count };
     });
+}
+
+/** 보이는 기간의 첫날을 0%로 둔 S&P 500 등락률. 점이 둘 이상일 때만 선이 된다. */
+function _overseasBenchmarkDataset(days) {
+    const first = Math.min(...days);
+    const last = Math.max(...days);
+    const rows = _overseasBenchmark.filter(({ x }) => x >= first && x <= last);
+    if (rows.length < 2) return [];
+    return [{
+        label: 'S&P 500',
+        data: rows.map(({ x, close }) => ({ x, y: Math.round((close / rows[0].close - 1) * 10000) / 100 })),
+        borderColor: '#868e96',
+        backgroundColor: '#868e96',
+        borderWidth: 2,
+        borderDash: [5, 4],
+        pointRadius: 0,
+    }];
+}
+
+async function _loadOverseasBenchmark() {
+    const points = _overseasYieldPoints(_overseasLedger.trades);
+    const note = document.getElementById('overseas-yield-note');
+    if (!note || !points.length) return;
+    try {
+        const start = new Date(points[0].x * 86400000).toISOString().slice(0, 10);
+        const { json, error } = await readJsonResponse(
+            await fetchWithTimeout(`/api/overseas/benchmark?start=${start}`, {}, 12000));
+        if (error || json.rt_cd !== '0') throw new Error(error || json.msg1);
+        _overseasBenchmark = json.data.map(([date, close]) => ({ x: Date.parse(date) / 86400000, close }));
+        note.textContent = '';
+        _renderOverseasYieldChart();
+    } catch (e) {
+        console.warn('[overseas] S&P 500 비교선 조회 실패', e);
+        if (!_overseasBenchmark.length) note.textContent = 'S&P 500 비교선을 불러오지 못했습니다.';
+    }
 }
 
 function _destroyOverseasYieldChart() {
@@ -550,6 +586,7 @@ function _renderOverseasYieldChart() {
 
     container.innerHTML = '<div class="virtual-mini-chart-canvas"><canvas role="img" aria-label="누적 평균 수익률 차트"></canvas></div>';
     const days = datasets.flatMap(({ data }) => data.map(({ x }) => x));
+    datasets.push(..._overseasBenchmarkDataset(days));
     const dayLabel = day => new Date(day * 86400000).toISOString().slice(5, 10);
     _overseasYieldChart = new window.Chart(container.querySelector('canvas').getContext('2d'), {
         type: 'line',
@@ -580,7 +617,7 @@ function _renderOverseasYieldChart() {
                 tooltip: {
                     callbacks: {
                         title: items => items.length ? `${dayLabel(items[0].raw.x)} (미국 거래일)` : '',
-                        label: ({ dataset, raw }) => `${dataset.label} ${raw.y.toFixed(2)}% · 누적 ${raw.count}건`,
+                        label: ({ dataset, raw }) => `${dataset.label} ${raw.y.toFixed(2)}%${raw.count ? ` · 누적 ${raw.count}건` : ''}`,
                     },
                 },
             },
@@ -697,6 +734,7 @@ async function loadOverseasTrades() {
         _overseasLedger = { summary, trades };
         _renderOverseasTrades();
         _renderOverseasYieldChart();
+        void _loadOverseasBenchmark();
     } catch (e) {
         console.error('[overseas] 통신 오류', e);
         showError(resultDiv, e.name === 'AbortError' ? '요청 시간이 초과되었습니다.' : '통신 오류가 발생했습니다.');

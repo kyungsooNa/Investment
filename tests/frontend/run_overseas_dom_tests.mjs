@@ -1259,12 +1259,12 @@ test("미국장 거래가 많으면 표마다 따로 페이지를 나눈다", as
 
 /* ── 누적 평균 수익률 차트 ── */
 
-async function makeYieldWindow({ trades = LEDGER, chartLibrary = true, panel = true } = {}) {
+async function makeYieldWindow({ trades = LEDGER, chartLibrary = true, panel = true, benchmark = [] } = {}) {
   const window = makeWindow();
   const charts = [];
   if (panel) {
     window.document.body.insertAdjacentHTML("afterbegin",
-      '<div id="overseas-yield-panel" style="display:none"><div id="overseas-yield-chart"></div></div>');
+      '<div id="overseas-yield-panel" style="display:none"><div id="overseas-yield-chart"></div><p id="overseas-yield-note"></p></div>');
   }
   window.HTMLCanvasElement.prototype.getContext = () => ({});
   if (chartLibrary) {
@@ -1273,11 +1273,17 @@ async function makeYieldWindow({ trades = LEDGER, chartLibrary = true, panel = t
       destroy() { this.destroyed = true; }
     };
   }
-  const state = { trades };
-  window.fetchWithTimeout = async (url) => url.includes("/api/market-mode")
-    ? { ok: true, json: async () => ({ enabled_market_modes: ["overseas_us"] }) }
-    : tradesResponse(LEDGER_SUMMARY, state.trades);
+  const state = { trades, benchmark, benchmarkUrls: [] };
+  window.fetchWithTimeout = async (url) => {
+    if (url.includes("/api/market-mode")) return { ok: true, json: async () => ({ enabled_market_modes: ["overseas_us"] }) };
+    if (url.includes("/api/overseas/benchmark")) {
+      state.benchmarkUrls.push(url);
+      return { ok: true, json: async () => ({ rt_cd: state.benchmark.length ? "0" : "1", msg1: "", data: state.benchmark }) };
+    }
+    return tradesResponse(LEDGER_SUMMARY, state.trades);
+  };
   await window.loadOverseasTrades();
+  await new Promise((done) => setTimeout(done, 0));
   const pick = (label) => Array.from(window.document.querySelectorAll("[data-trade-strategy]"))
     .find((el) => el.textContent === label).click();
   return { window, charts, state, pick, panel: window.document.getElementById("overseas-yield-panel") };
@@ -1326,6 +1332,39 @@ test("차트를 못 그려도 거래 표는 보이고 기록이 없으면 차트
   assert(panel.style.display === "none" && charts[0].destroyed, "기록이 없으면 옛 차트가 남으면 안 됨");
   const noPanel = await makeYieldWindow({ panel: false });
   assert(noPanel.charts.length === 0, "차트 영역이 없는 화면에서는 그리지 않아야 함");
+});
+
+const SP500 = [["2026-08-13", 90], ["2026-08-14", 100], ["2026-08-17", 104], ["2026-08-18", 98], ["2026-08-19", 200]];
+const YIELD_LEDGER = [
+  tradeRow({ id: 1, source: VBO, status: "SOLD", sell_date: "2026-08-14 23:40:00", return_rate: 10 }),
+  tradeRow({ id: 2, source: VBO, status: "SOLD", sell_date: "2026-08-19 04:50:00", return_rate: -4 }),
+  tradeRow({ id: 3, source: RSI, status: "SOLD", sell_date: "2026-08-17 23:40:00", return_rate: 1 }),
+  tradeRow({ id: 4, source: RSI, status: "SOLD", sell_date: "2026-08-19 04:50:00", return_rate: 1 }),
+  tradeRow({ id: 5, source: "manual", status: "SOLD", sell_date: "2026-08-17 23:40:00", return_rate: 1 }),
+];
+
+test("S&P 500 비교선은 보이는 기간의 첫날을 0%로 맞춰 점선으로 그린다", async () => {
+  const { charts, pick, state, window } = await makeYieldWindow({ trades: YIELD_LEDGER, benchmark: SP500 });
+  assert(state.benchmarkUrls.join() === "/api/overseas/benchmark?start=2026-08-14", `요청 오류 (${state.benchmarkUrls})`);
+  const index = () => charts.at(-1).data.datasets.find((d) => d.label === "S&P 500");
+  assert(points(index()) === JSON.stringify([[utcDay(2026, 8, 14), 0], [utcDay(2026, 8, 17), 4], [utcDay(2026, 8, 18), -2]]), `지수 오류 (${points(index())})`);
+  assert(index().borderDash?.length, "전략 선과 구분되게 점선이어야 함");
+  assert(charts.slice(0, -1).every((c) => c.destroyed), "이전 차트를 정리해야 함");
+  const label = charts.at(-1).options.plugins.tooltip.callbacks.label({ dataset: index(), raw: index().data[1] });
+  assert(label === "S&P 500 4.00%", `지수 툴팁에 거래 수가 없어야 함 (${label})`);
+
+  pick("RSI2Pullback");
+  assert(points(index()) === JSON.stringify([[utcDay(2026, 8, 17), 0], [utcDay(2026, 8, 18), -5.77]]), "전략을 고르면 그 전략의 첫날이 기준이어야 함");
+  assert(charts.at(-1).options.plugins.legend.display, "비교선이 있으면 범례를 보여야 함");
+  pick("수동");
+  assert(!index(), "하루뿐이면 비교선을 그리지 않아야 함");
+  assert(window.document.getElementById("overseas-yield-note").textContent === "", "정상일 때 안내가 없어야 함");
+});
+
+test("S&P 500 조회가 실패해도 수익률 차트는 그대로 두고 이유를 알린다", async () => {
+  const { charts, window } = await makeYieldWindow({ trades: YIELD_LEDGER });
+  assert(charts.length === 1 && !charts[0].destroyed, "수익률 차트는 남아야 함");
+  assert(window.document.getElementById("overseas-yield-note").textContent.includes("S&P 500"), "비교선이 없는 이유를 알려야 함");
 });
 
 await run();
