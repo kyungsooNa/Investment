@@ -123,7 +123,8 @@ class OverseasFillReconcileTask(AfterMarketTask):
         self._last_run_date = latest_trading_date
 
         corrected = int(counts.get("unfilled", 0) or 0) + int(counts.get("partial", 0) or 0)
-        if corrected:
+        if (corrected or counts.get("unknown")
+                or any(diff.get("corrected") for diff in data.get("diffs", []))):
             await self._alert(
                 "미국장 체결 대사 — 원장 보정",
                 self._format_body(latest_trading_date, data),
@@ -139,6 +140,7 @@ class OverseasFillReconcileTask(AfterMarketTask):
             f"• 미체결: {counts.get('unfilled', 0)}건",
             f"• 부분체결: {counts.get('partial', 0)}건",
             f"• 정상: {counts.get('ok', 0)}건",
+            f"• 매도 체결 반영: {sum(d.get('action') == 'SELL' and d.get('corrected', False) for d in data.get('diffs', []))}건",
         ]
         unknown = int(counts.get("unknown", 0) or 0)
         if unknown:

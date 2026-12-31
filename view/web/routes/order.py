@@ -196,9 +196,15 @@ async def _record_overseas_trade(ctx, req: OverseasOrderRequest, resp) -> None:
                 order_no=str(getattr(resp.data, "broker_order_no", "") or ""),
             )
         else:
-            await ledger.log_sell_async(
-                req.symbol, req.limit_price, qty=req.qty, reason="manual",
-            )
+            order_no = str(getattr(resp.data, "broker_order_no", "") or "")
+            if order_no:
+                await ledger.record_pending_sell_async(
+                    req.symbol, req.exchange, req.qty, order_no, reason="manual",
+                )
+            elif getattr(resp.data, "raw", {}).get("would_be") is True:
+                await ledger.log_sell_async(
+                    req.symbol, req.limit_price, qty=req.qty, reason="manual",
+                )
     except Exception as e:  # 원장 실패가 이미 나간 주문의 결과를 가리면 안 된다
         ctx.logger.warning(f"[overseas_order] USD 원장 기록 실패: {e}")
 
@@ -230,6 +236,12 @@ async def cancel_overseas_order(req: OverseasCancelRequest, request: Request):
         limit_price="0",
         rvse_cncl_dvsn_cd="02",
     )
+    ledger = getattr(ctx, "overseas_trade_repository", None)
+    if ledger is not None and getattr(resp, "rt_cd", None) == ErrorCode.SUCCESS.value:
+        try:
+            await ledger.mark_sell_canceled_async(req.symbol, req.exchange, req.original_order_no)
+        except Exception as e:
+            ctx.logger.warning(f"[overseas_order] 매도 취소 원장 기록 실패: {e}")
     return _serialize_response(resp)
 
 

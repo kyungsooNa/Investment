@@ -779,17 +779,18 @@ function _overseasVerdictLabel(verdict) {
 
 function _renderOverseasReconcile(resultDiv, counts, diffs, applied) {
     const priceDiffs = diffs.filter(diff => diff.price_diff).length;
+    const sellDiffs = diffs.filter(diff => diff.sell_fill_diff).length;
     const correctable = OVERSEAS_CORRECTABLE_VERDICTS
-        .reduce((sum, verdict) => sum + (Number(counts[verdict]) || 0), 0) + priceDiffs;
+        .reduce((sum, verdict) => sum + (Number(counts[verdict]) || 0), 0) + priceDiffs + sellDiffs;
     const body = diffs.map(diff => `
         <tr>
-            <td>${escapeHtml(diff.symbol || '-')}</td>
+            <td>${diff.action === 'SELL' ? '매도 ' : ''}${escapeHtml(diff.symbol || '-')}</td>
             <td>${escapeHtml(diff.order_no || '-')}</td>
             <td>${_formatNumber(diff.ledger_qty)}</td>
             <td>${diff.filled_qty === null || diff.filled_qty === undefined ? '-' : _formatNumber(diff.filled_qty)}</td>
             <td>${diff.ledger_price == null ? '-' : _formatUsd(diff.ledger_price)}</td>
             <td>${diff.filled_price == null ? '-' : _formatUsd(diff.filled_price)}</td>
-            <td>${escapeHtml(_overseasVerdictLabel(diff.verdict))}${diff.price_diff ? ' / 매수가 차이' : ''}</td>
+            <td>${escapeHtml(_overseasVerdictLabel(diff.verdict))}${diff.price_diff ? ' / 매수가 차이' : ''}${diff.sell_fill_diff ? ' / 매도 체결 반영대기' : ''}</td>
             <td>${diff.corrected ? '보정됨' : '-'}</td>
         </tr>
     `).join('');
@@ -806,10 +807,10 @@ function _renderOverseasReconcile(resultDiv, counts, diffs, applied) {
                 : '<span style="color:#aaa;font-size:0.85rem;">판정만 — 원장 변경 없음</span>'}</h3>
             <p>일치 ${Number(counts.ok) || 0}건 · 부분체결 ${Number(counts.partial) || 0}건
                · 미체결 ${Number(counts.unfilled) || 0}건 · 판정불가 ${Number(counts.unknown) || 0}건
-               · 매수가 차이 ${priceDiffs}건</p>
+               · 매수가 차이 ${priceDiffs}건 · 매도 체결 보정 ${sellDiffs}건</p>
             ${unknownNote}
             <table class="data-table">
-                <thead><tr><th>심볼</th><th>주문번호</th><th>원장수량</th><th>체결수량</th><th>원장 매수가</th><th>실제 체결가</th><th>판정</th><th>보정</th></tr></thead>
+                <thead><tr><th>심볼</th><th>주문번호</th><th>원장수량</th><th>체결수량</th><th>원장가</th><th>실제 체결가</th><th>판정</th><th>보정</th></tr></thead>
                 <tbody>${body || '<tr><td colspan="8">판정 대상이 없습니다.</td></tr>'}</tbody>
             </table>
             ${applyButton}
@@ -822,7 +823,7 @@ function _renderOverseasReconcile(resultDiv, counts, diffs, applied) {
 async function reconcileOverseasTrades(apply = false) {
     const resultDiv = document.getElementById('overseas-reconcile-result');
     if (!resultDiv || _overseasReconcileBusy) return;
-    if (apply && !confirm('미체결 lot 은 취소로 표시되고 부분체결 lot 은 체결분으로 줄어듭니다. 확인된 체결 매수가도 반영됩니다. 적용할까요?')) return;
+    if (apply && !confirm('미체결 lot 은 취소로 표시되고 부분체결 lot 은 체결분으로 줄어듭니다. 확인된 매수·매도 체결 가격과 매도수량도 반영됩니다. 적용할까요?')) return;
 
     _overseasReconcileBusy = true;
     showLoading(resultDiv, apply ? '원장 보정 중...' : '체결 대사 중...');

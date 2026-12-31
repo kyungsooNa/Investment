@@ -5,7 +5,11 @@
 기준이고 국내 브로커 잔고 대사에 물려 있어서, USD 체결을 섞으면 전략별 성과 통계와
 대사 고아가 오염된다. 통화가 다른 원장은 아예 다른 파일로 둔다.
 
-**기록 시점**: 해외는 국내 `FillReconciliationService` 같은 실시간 체결 경로가 없어서
+**매도 기록**: 브로커 주문번호가 있는 매도는 별도 대기 테이블에 남긴다.
+체결 대사가 확인한 누적 수량·평균가만 SOLD에 반영하며 진행도와 함께 커밋한다.
+would-be 시뮬레이션은 기존 즉시 청산 기록을 유지한다.
+
+**매수 기록 시점**: 해외는 국내 `FillReconciliationService` 같은 실시간 체결 경로가 없어서
 *주문 접수 성공* 시점에 기록한다. 따라서 체결되지 않은 지정가 주문도 일단 HOLD 로
 잡힌다 — 이를 사후 보정하는 것이 `OverseasFillReconcileService`(브로커 체결내역 대조)
 이며, 그 매칭 키가 `order_no` 다.
@@ -20,6 +24,7 @@ import asyncio
 import math
 import os
 import sqlite3
+from threading import RLock
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
@@ -51,6 +56,27 @@ CREATE TABLE IF NOT EXISTS overseas_trades (
 );
 CREATE INDEX IF NOT EXISTS idx_overseas_trades_symbol_status
     ON overseas_trades(symbol, status);
+CREATE TABLE IF NOT EXISTS overseas_pending_sells (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_no TEXT NOT NULL,
+    order_date TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    exchange TEXT NOT NULL,
+    qty INTEGER NOT NULL,
+    source TEXT,
+    reason TEXT NOT NULL DEFAULT '',
+    max_trade_id INTEGER NOT NULL,
+    filled_qty INTEGER NOT NULL DEFAULT 0,
+    filled_price REAL,
+    canceled INTEGER NOT NULL DEFAULT 0,
+    settled INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(order_no, exchange, order_date)
+);
+CREATE TABLE IF NOT EXISTS overseas_sell_fill_lots (
+    order_id INTEGER NOT NULL,
+    trade_id INTEGER NOT NULL UNIQUE,
+    PRIMARY KEY(order_id, trade_id)
+);
 """
 
 _COLUMNS = (
@@ -73,6 +99,7 @@ class OverseasTradeRepository:
     def __init__(self, db_path: str | None = None, now_provider=None) -> None:
         self.db_path = db_path or self.DEFAULT_DB_PATH
         self._now = now_provider or datetime.now
+        self._lock = RLock()
         dir_path = os.path.dirname(self.db_path)
         if dir_path:
             os.makedirs(dir_path, exist_ok=True)
@@ -90,7 +117,7 @@ class OverseasTradeRepository:
             "config_hash": "TEXT NOT NULL DEFAULT ''",
             "strategy_version": "TEXT NOT NULL DEFAULT ''",
         }
-        with self._db:
+        with self._lock, self._db:
             for column, definition in additions.items():
                 if column in existing:
                     continue
@@ -109,7 +136,7 @@ class OverseasTradeRepository:
         `order_no` 는 체결 대사의 매칭 키다 — 같은 심볼의 lot 이 여러 개면 수량 총합만으로는
         어느 lot 이 미체결인지 구분할 수 없다.
         """
-        with self._db:
+        with self._lock, self._db:
             self._db.execute(
                 "INSERT INTO overseas_trades "
                 "(symbol, exchange, currency, buy_date, buy_price, qty, status, source, "
@@ -139,12 +166,26 @@ class OverseasTradeRepository:
         함께 쌓이므로, 심볼만으로 오래된 lot 부터 닫으면 전략 청산이 같은 심볼의 수동
         보유를 대신 닫는다. None 이면 출처를 가리지 않는다(기존 동작).
         """
+        with self._lock, self._db:
+            return self._log_sell(symbol, price, qty, reason, source)
+
+    def _log_sell(
+        self, symbol, price, qty, reason, source, *,
+        exchange=None, max_trade_id=None, sell_order_id=None,
+    ) -> OverseasSellResult:
+        """호출자가 트랜잭션을 소유한다. 체결 진행도와 청산 기록을 함께 커밋한다."""
         symbol = str(symbol).upper()
         sell_price = float(price)
         sold_date = self._now().strftime("%Y-%m-%d %H:%M:%S")
 
         sql = "SELECT * FROM overseas_trades WHERE symbol=? AND status='HOLD'"
         params: tuple = (symbol,)
+        if exchange is not None:
+            sql += " AND exchange=?"
+            params += (self._exchange_value(exchange),)
+        if max_trade_id is not None:
+            sql += " AND id<=?"
+            params += (max_trade_id,)
         if source is not None:
             sql += " AND source=?"
             params += (str(source),)
@@ -158,42 +199,47 @@ class OverseasTradeRepository:
 
         sold_qty = 0
         rates: list[float] = []
-        with self._db:
-            for row in holds:
-                if remaining <= 0:
-                    break
-                held = int(row["qty"])
-                take = min(held, remaining)
-                rate = self.calculate_return(row["buy_price"], sell_price, apply_cost=True)
+        for row in holds:
+            if remaining <= 0:
+                break
+            held = int(row["qty"])
+            take = min(held, remaining)
+            rate = self.calculate_return(row["buy_price"], sell_price, apply_cost=True)
 
-                if take == held:
-                    self._db.execute(
-                        "UPDATE overseas_trades SET status='SOLD', sell_date=?, sell_price=?, "
-                        "return_rate=?, reason=? WHERE id=?",
-                        (sold_date, sell_price, rate, reason, row["id"]),
-                    )
-                else:
-                    # 부분 청산: 잔량 lot 을 줄이고 체결분을 별도 SOLD 행으로 분리한다.
-                    self._db.execute(
-                        "UPDATE overseas_trades SET qty=? WHERE id=?",
-                        (held - take, row["id"]),
-                    )
-                    self._db.execute(
-                        "INSERT INTO overseas_trades "
-                        "(symbol, exchange, currency, buy_date, buy_price, qty, sell_date, "
-                        "sell_price, return_rate, status, reason, source, order_no, config_hash, "
-                        "strategy_version) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'SOLD', ?, ?, ?, ?, ?)",
-                        (
-                            row["symbol"], row["exchange"], row["currency"], row["buy_date"],
-                            row["buy_price"], take, sold_date, sell_price, rate, reason,
-                            row["source"], row["order_no"], row["config_hash"],
-                            row["strategy_version"],
-                        ),
-                    )
-                sold_qty += take
-                remaining -= take
-                rates.append(rate)
+            if take == held:
+                self._db.execute(
+                    "UPDATE overseas_trades SET status='SOLD', sell_date=?, sell_price=?, "
+                    "return_rate=?, reason=? WHERE id=?",
+                    (sold_date, sell_price, rate, reason, row["id"]),
+                )
+            else:
+                # 부분 청산: 잔량 lot 을 줄이고 체결분을 별도 SOLD 행으로 분리한다.
+                self._db.execute(
+                    "UPDATE overseas_trades SET qty=? WHERE id=?",
+                    (held - take, row["id"]),
+                )
+                cur = self._db.execute(
+                    "INSERT INTO overseas_trades "
+                    "(symbol, exchange, currency, buy_date, buy_price, qty, sell_date, "
+                    "sell_price, return_rate, status, reason, source, order_no, config_hash, "
+                    "strategy_version) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'SOLD', ?, ?, ?, ?, ?)",
+                    (
+                        row["symbol"], row["exchange"], row["currency"], row["buy_date"],
+                        row["buy_price"], take, sold_date, sell_price, rate, reason,
+                        row["source"], row["order_no"], row["config_hash"],
+                        row["strategy_version"],
+                    ),
+                )
+            if sell_order_id is not None:
+                trade_id = row["id"] if take == held else cur.lastrowid
+                self._db.execute(
+                    "INSERT INTO overseas_sell_fill_lots(order_id, trade_id) VALUES (?, ?)",
+                    (sell_order_id, trade_id),
+                )
+            sold_qty += take
+            remaining -= take
+            rates.append(rate)
 
         return OverseasSellResult(sold_qty=sold_qty, return_rates=tuple(rates))
 
@@ -220,7 +266,7 @@ class OverseasTradeRepository:
         행을 지우지 않는다 — 주문이 실제로 나갔다는 사실 자체는 기록으로 남겨야 한다.
         HOLD 가 아닌 행(이미 청산됨)은 건드리지 않는다. 실현 성과가 사라지기 때문이다.
         """
-        with self._db:
+        with self._lock, self._db:
             cur = self._db.execute(
                 "UPDATE overseas_trades SET status='CANCELED', reason=? "
                 "WHERE id=? AND status='HOLD'",
@@ -246,13 +292,106 @@ class OverseasTradeRepository:
             return False
         if filled == 0:
             return self.mark_canceled(trade_id, reason=reason)
-        with self._db:
+        with self._lock, self._db:
             cur = self._db.execute(
                 "UPDATE overseas_trades SET qty=?, buy_price=COALESCE(?, buy_price), reason=? "
                 "WHERE id=? AND status='HOLD' AND qty>=?",
                 (filled, filled_price, reason, int(trade_id), filled),
             )
         return cur.rowcount > 0
+
+
+    async def record_pending_sell_async(self, *args, **kwargs) -> None:
+        await asyncio.to_thread(self.record_pending_sell, *args, **kwargs)
+
+    def record_pending_sell(
+        self, symbol: str, exchange, qty: int, order_no: str, *,
+        order_date: str = "", source: str | None = None, reason: str = "",
+    ) -> None:
+        """접수는 영속 대기 기록으로만 남긴다. 실제 체결 전에는 HOLD를 닫지 않는다."""
+        if not str(order_no).strip() or int(qty) <= 0:
+            raise ValueError("매도 주문번호와 양의 주문수량이 필요합니다.")
+        day = order_date or self._now().strftime("%Y%m%d")
+        datetime.strptime(day, "%Y%m%d")
+        with self._lock, self._db:
+            last_id = self._db.execute("SELECT COALESCE(MAX(id), 0) FROM overseas_trades").fetchone()[0]
+            self._db.execute(
+                "INSERT OR IGNORE INTO overseas_pending_sells "
+                "(order_no, order_date, symbol, exchange, qty, source, reason, max_trade_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (str(order_no).strip(), day, str(symbol).upper(), self._exchange_value(exchange),
+                 int(qty), source, reason, last_id),
+            )
+
+    def get_pending_sell_orders(self) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM overseas_pending_sells WHERE filled_qty<qty AND settled=0 ORDER BY id"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    async def mark_sell_canceled_async(self, symbol: str, exchange, order_no: str) -> None:
+        await asyncio.to_thread(self.mark_sell_canceled, symbol, exchange, order_no)
+
+    def mark_sell_canceled(self, symbol: str, exchange, order_no: str) -> None:
+        """취소 접수 후에도 체결 대사를 거쳐야 대기 기록을 종결한다."""
+        target = str(order_no).lstrip("0") or "0"
+        with self._lock, self._db:
+            rows = self._db.execute(
+                "SELECT id, order_no FROM overseas_pending_sells "
+                "WHERE symbol=? AND exchange=? AND settled=0 AND filled_qty<qty ORDER BY id DESC",
+                (str(symbol).upper(), self._exchange_value(exchange)),
+            ).fetchall()
+            for row in rows:
+                if (row["order_no"].lstrip("0") or "0") == target:
+                    self._db.execute(
+                        "UPDATE overseas_pending_sells SET canceled=1 WHERE id=?", (row["id"],),
+                    )
+                    break
+
+    def apply_sell_fill(self, order_id: int, filled_qty: int, filled_price: float | None) -> bool:
+        """누적 체결을 재시작 후에도 한 번만 반영한다. 가격은 같은 주문의 가중평균이다."""
+        if (not isinstance(filled_qty, int) or filled_qty < 0
+                or (filled_qty > 0 and (filled_price is None
+                    or not math.isfinite(filled_price) or filled_price <= 0))):
+            return False
+        with self._lock, self._db:
+            order = self._db.execute(
+                "SELECT * FROM overseas_pending_sells WHERE id=?", (order_id,),
+            ).fetchone()
+            if order is None or order["settled"] or not order["filled_qty"] <= filled_qty <= order["qty"]:
+                return False
+            delta = filled_qty - order["filled_qty"]
+            sql = ("SELECT COALESCE(SUM(qty), 0) FROM overseas_trades "
+                   "WHERE symbol=? AND exchange=? AND status='HOLD' AND id<=?")
+            params = (order["symbol"], order["exchange"], order["max_trade_id"])
+            if order["source"] is not None:
+                sql += " AND source=?"
+                params += (order["source"],)
+            if self._db.execute(sql, params).fetchone()[0] < delta:
+                return False
+            if delta:
+                self._log_sell(
+                    order["symbol"], filled_price, delta, order["reason"], order["source"],
+                    exchange=order["exchange"], max_trade_id=order["max_trade_id"],
+                    sell_order_id=order_id,
+                )
+            # 앞선 부분체결과 뒤의 체결을 동일 주문 평균에 맞춰 총 매도대금을 보존한다.
+            rows = self._db.execute(
+                "SELECT t.id, t.buy_price FROM overseas_trades t "
+                "JOIN overseas_sell_fill_lots f ON f.trade_id=t.id WHERE f.order_id=?",
+                (order_id,),
+            ).fetchall()
+            for row in rows:
+                self._db.execute(
+                    "UPDATE overseas_trades SET sell_price=?, return_rate=? WHERE id=?",
+                    (filled_price, self.calculate_return(row["buy_price"], filled_price), row["id"]),
+                )
+            self._db.execute(
+                "UPDATE overseas_pending_sells SET filled_qty=?, filled_price=?, settled=? WHERE id=?",
+                (filled_qty, filled_price, int(bool(order["canceled"]) or filled_qty == order["qty"]), order_id),
+            )
+            return delta > 0 or order["filled_price"] != filled_price or bool(order["canceled"])
 
     # ---- 조회 ----
 

@@ -4,7 +4,10 @@
 따라서 체결되지 않은 지정가 주문도 HOLD 로 잡힌다. 이 서비스는 브로커 체결내역
 (`inquire_overseas_ccnl`)을 진실로 삼아 그 과다 계상을 사후 보정한다.
 
-**보정은 줄이는 방향만** 한다. 늘리면 브로커에 없는 보유를 만들고, 판정이 애매한 lot 을
+브로커 매도 주문은 영속 대기 원장의 주문번호로 대사하여 확인된 수량·가격만
+SOLD에 반영한다. 불명확한 수량이나 가격은 대기 상태를 유지한다.
+
+**매수 수량 보정은 줄이는 방향만** 한다. 늘리면 브로커에 없는 보유를 만들고, 판정이 애매한 lot 을
 미체결로 단정하면 실제 보유가 원장에서 사라진다 — 그래서 매칭 실패는 `unfilled` 가 아니라
 `unknown` 이고 무조작이다.
 
@@ -16,6 +19,7 @@ from __future__ import annotations
 import logging
 import math
 from decimal import Decimal, InvalidOperation
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from common.types import ErrorCode, ResCommonResponse
@@ -99,11 +103,21 @@ class OverseasFillReconcileService:
         `apply=False`(기본)면 판정만 반환하고 원장은 건드리지 않는다.
         """
         exchange = str(exchange).upper()
+        pending_sells = [
+            order for order in self._ledger.get_pending_sell_orders()
+            if order["exchange"] == exchange
+        ]
+        # 미확정 매도를 재시작/다음 거래일에도 확인한다. KST/ET 주문일 경계는 하루 여유를 둔다.
+        history_start, history_end = start_date, end_date
+        for order in pending_sells:
+            day = datetime.strptime(order["order_date"], "%Y%m%d")
+            history_start = min(history_start, (day - timedelta(days=1)).strftime("%Y%m%d"))
+            history_end = max(history_end, (day + timedelta(days=1)).strftime("%Y%m%d"))
         resp = await self._query.get_overseas_order_history(
             symbol="%",
             exchange=exchange,
-            start_date=start_date,
-            end_date=end_date,
+            start_date=history_start,
+            end_date=history_end,
             side_code="00",
             ccld_nccs_dvsn="00",
         )
@@ -175,6 +189,30 @@ class OverseasFillReconcileService:
                 "corrected": corrected,
             })
 
+        for order in pending_sells:
+            filled = self._filled_qty_for(filled_by_order, order["order_no"])
+            price = price_by_order.get(_normalize_order_no(order["order_no"]))
+            valid = (
+                filled is not None and order["filled_qty"] <= filled <= order["qty"]
+                and (filled == 0 or price is not None)
+            )
+            change = bool(valid and (
+                (filled > 0 and (filled > order["filled_qty"] or price != order["filled_price"]))
+                or order["canceled"]
+            ))
+            corrected = bool(
+                apply and change and self._ledger.apply_sell_fill(order["id"], filled, price)
+            )
+            counts[VERDICT_OK if valid else VERDICT_UNKNOWN] += 1
+            diffs.append({
+                "trade_id": order["id"], "symbol": order["symbol"], "action": "SELL",
+                "order_no": order["order_no"], "ledger_qty": order["filled_qty"],
+                "filled_qty": filled, "ledger_price": order["filled_price"],
+                "filled_price": price, "price_diff": False, "sell_fill_diff": change,
+                "verdict": VERDICT_OK if valid else VERDICT_UNKNOWN,
+                "corrected": corrected,
+            })
+
         if apply and any(diff["corrected"] for diff in diffs):
             self._logger.info(
                 f"[overseas_fill_reconcile] 원장 보정 — exchange={exchange} "
@@ -190,7 +228,7 @@ class OverseasFillReconcileService:
                 "start_date": start_date,
                 "end_date": end_date,
                 "applied": bool(apply),
-                "checked": len(holds),
+                "checked": len(diffs),
                 "counts": counts,
                 "diffs": diffs,
             },

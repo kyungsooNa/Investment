@@ -184,10 +184,17 @@ class OverseasOrderExecutionService:
                 rt_cd=ErrorCode.INVALID_INPUT.value,
                 msg1="취소할 브로커 주문이 없습니다.", data=None,
             )
-        return await self._broker.cancel_overseas_order(
-            symbol=str(code).upper(), exchange=exchange or self._default_exchange,
+        ex = exchange or self._default_exchange
+        resp = await self._broker.cancel_overseas_order(
+            symbol=str(code).upper(), exchange=ex,
             original_order_no=str(order_no), qty=int(qty), limit_price=str(limit_price),
         )
+        if self._ledger is not None and getattr(resp, "rt_cd", None) == ErrorCode.SUCCESS.value:
+            try:
+                await self._ledger.mark_sell_canceled_async(code, ex, order_no)
+            except Exception as e:
+                self._logger.warning({"event": "overseas_sell_cancel_ledger_error", "error": str(e)})
+        return resp
 
     async def _place(
         self,
@@ -360,6 +367,7 @@ class OverseasOrderExecutionService:
         없어 *접수 시점* 기록이며, 미체결 지정가 보정은 `OverseasFillReconcileService` 가
         `order_no` 로 매칭해 사후에 한다.
 
+        브로커 매도는 영속 대기 기록으로 남겨 실제 체결 대사 후 청산한다.
         청산은 `source` 로 좁혀 **같은 출처의 lot 만** 닫는다. 원장에는 수동주문 lot 도
         함께 쌓이므로, 심볼만으로 닫으면 전략 청산이 수동 보유를 대신 청산한다.
         """
@@ -383,6 +391,18 @@ class OverseasOrderExecutionService:
                     **metadata_kwargs,
                 )
             else:
+                order_no = str(getattr(getattr(resp, "data", None), "broker_order_no", "") or "")
+                if order_no:
+                    await self._ledger.record_pending_sell_async(
+                        symbol, ex, qty, order_no,
+                        order_date=str((signal or {}).get("date") or ""),
+                        source=source, reason=exit_reason or "",
+                    )
+                    return
+                report = getattr(resp, "data", None)
+                if getattr(report, "raw", {}).get("would_be") is not True:
+                    self._logger.warning({"event": "overseas_sell_order_number_missing", "code": symbol})
+                    return
                 result = await self._ledger.log_sell_async(
                     symbol, self._to_float(limit_price), qty=qty,
                     reason=exit_reason or "", source=source,
