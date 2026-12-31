@@ -140,3 +140,18 @@ async def test_works_without_notification_service():
     )
     await task._on_market_closed("20260818")
     assert task.get_progress()["last_run_date"] == "20260818"
+
+@pytest.mark.asyncio
+async def test_sell_only_corrections_are_alerted():
+    resp = _ok(counts={"ok": 1, "unfilled": 0, "partial": 0, "unknown": 0})
+    resp.data["diffs"] = [{"action": "SELL", "corrected": True}]
+    task, _, notif = _task(resp)
+    await task._on_market_closed("20260818")
+    assert "매도 체결 반영: 1건" in notif.emit.await_args.args[3]
+
+
+@pytest.mark.asyncio
+async def test_unknown_only_result_requires_attention():
+    task, _, notif = _task(_ok(counts={"unknown": 1}))
+    await task._on_market_closed("20260818")
+    assert "판정 불가: 1건" in notif.emit.await_args.args[3]

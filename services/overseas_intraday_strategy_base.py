@@ -611,23 +611,23 @@ class OverseasIntradayStrategyBase:
     async def _settle_pending_exit(self, code: str, held: Dict[str, Any]) -> str:
         """접수된 청산 주문을 체결내역으로 정리한다.
 
-        반환: "closed"(전량 체결·조회 실패 → 보유 제거), "waiting"(잔량 취소 거부 → 다음 틱
-        재확인), "open"(미체결 잔량이 보유로 남음 → 호출자가 새 가격으로 다시 청산).
-        조회 실패는 종전처럼 청산 완료로 본다 — 미체결로 단정하면 이미 판 주식을 또 판다.
-        전일 주문(DAY 만료)은 취소 없이 남은 수량을 되살린다.
+        반환: "closed"(전량 체결), "waiting"(조회 불명/취소 거부),
+        "open"(확인된 잔량을 새 가격으로 청산). 전일 DAY 주문은 취소 없이 대사한다.
         """
         pending = held["pending_exit"]
         sell_qty = int(pending.get("qty") or held["qty"])
         filled = await self._lookup_filled(
             code, pending["order_no"], held["exchange"], pending.get("date") or "")
-        if filled is None or filled >= sell_qty:
+        if filled is None:
+            return "waiting"
+        if filled >= sell_qty:
             self._positions.pop(code, None)
             self._persist_state()
             self._logger.info({"event": f"{self.EVENT_PREFIX}_exit_filled",
                                "strategy": self.STRATEGY_NAME, "code": code,
-                               "order_no": pending["order_no"], "confirmed": filled is not None})
+                               "order_no": pending["order_no"], "confirmed": True})
             return "closed"
-        if pending.get("date") == self._session_date:
+        if pending.get("date") == self._session_date and not pending.get("canceled"):
             resp = await self._orders.cancel_order(
                 code=code, order_no=pending["order_no"], exchange=held["exchange"],
                 qty=sell_qty - filled, limit_price=pending.get("limit") or "",
@@ -639,6 +639,17 @@ class OverseasIntradayStrategyBase:
                     "sell_qty": sell_qty, "msg": getattr(resp, "msg1", ""),
                 })
                 return "waiting"
+            # 취소 응답 전 체결이 추가될 수 있다. 성공 후 반드시 한 번 더 조회한다.
+            pending["canceled"] = True
+            self._persist_state()
+            filled = await self._lookup_filled(
+                code, pending["order_no"], held["exchange"], pending.get("date") or "")
+            if filled is None:
+                return "waiting"
+            if filled >= sell_qty:
+                self._positions.pop(code, None)
+                self._persist_state()
+                return "closed"
         held["qty"] = held["qty"] - filled
         held.pop("pending_exit", None)
         self._persist_state()

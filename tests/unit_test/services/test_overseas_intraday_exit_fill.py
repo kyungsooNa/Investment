@@ -152,15 +152,16 @@ async def test_partially_filled_exit_resends_only_remaining_qty():
 
 
 @pytest.mark.asyncio
-async def test_unknown_exit_fill_keeps_previous_behaviour():
-    """조회 실패를 미체결로 단정하면 이미 판 주식을 다시 팔려 한다 — 종전처럼 청산 완료로 본다."""
+async def test_unknown_exit_fill_keeps_pending_position_without_reselling():
+    """조회 실패는 대기 상태를 유지해 보유를 잊거나 중복 매도하지 않는다."""
     s = await _stopped_out()
     s.orders.get_order_filled_qty = AsyncMock(return_value=None)
 
     assert await s.service.on_price("AAA", 99.0) is None
 
-    assert _held(s) is None
+    assert _held(s)["pending_exit"]["order_no"] == "S1"
     assert s.orders.place_exit.await_count == 1
+    s.orders.cancel_order.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -205,3 +206,23 @@ async def test_mark_price_updates_held_price_used_by_eod_close():
     await s.service.close_all(reason="eod")
 
     assert s.orders.place_exit.await_args.kwargs["limit_price"] == pytest.approx(104.0)
+
+@pytest.mark.asyncio
+async def test_fill_during_cancel_is_rechecked_before_resending():
+    s = await _stopped_out()
+    s.orders.get_order_filled_qty = AsyncMock(side_effect=[1, 3])
+    await s.service.on_price("AAA", 99.0)
+    assert _held(s) is None
+    assert s.orders.place_exit.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_unknown_fill_after_cancel_waits_then_resends_confirmed_remainder():
+    s = await _stopped_out()
+    s.orders.get_order_filled_qty = AsyncMock(side_effect=[0, None, 1])
+    await s.service.on_price("AAA", 99.0)
+    assert _held(s)["pending_exit"]["canceled"] is True
+    assert s.orders.place_exit.await_count == 1
+    await s.service.on_price("AAA", 98.0)
+    s.orders.cancel_order.assert_awaited_once()
+    assert s.orders.place_exit.await_args.kwargs["qty"] == 2

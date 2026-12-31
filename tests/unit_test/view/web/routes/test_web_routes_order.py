@@ -491,10 +491,18 @@ async def test_overseas_buy_records_broker_order_no(web_client, mock_web_ctx):
 
 
 @pytest.mark.asyncio
-async def test_successful_overseas_sell_is_recorded_in_ledger(web_client, mock_web_ctx):
+async def test_successful_overseas_sell_is_pending_until_confirmed(web_client, mock_web_ctx):
+    from unittest.mock import AsyncMock
+    from common.overseas_types import OverseasOrderReport
     mock_web_ctx.market_mode = "overseas_us"
-    _install_overseas_manual_service(mock_web_ctx)
+    _install_overseas_manual_service(mock_web_ctx, resp=ResCommonResponse(
+        rt_cd="0", msg1="ok", data=OverseasOrderReport(
+            symbol="AAPL", exchange=OverseasExchange.NASD, side="sell",
+            qty=2, limit_price="195.5", broker_order_no="S1",
+        ),
+    ))
     ledger = _install_overseas_ledger(mock_web_ctx)
+    ledger.record_pending_sell_async = AsyncMock()
 
     payload = {
         "symbol": "AAPL", "exchange": "NASD", "side": "sell",
@@ -503,8 +511,9 @@ async def test_successful_overseas_sell_is_recorded_in_ledger(web_client, mock_w
     response = web_client.post("/api/overseas/order", json=payload)
 
     assert response.status_code == 200
-    ledger.log_sell_async.assert_awaited_once_with(
-        "AAPL", 195.5, qty=2, reason="manual",
+    ledger.log_sell_async.assert_not_awaited()
+    ledger.record_pending_sell_async.assert_awaited_once_with(
+        "AAPL", OverseasExchange.NASD, 2, "S1", reason="manual",
     )
 
 

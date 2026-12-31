@@ -922,6 +922,20 @@ test("수량이 일치해도 매수가 차이가 있으면 보정 적용을 제�
     "원장가와 체결가 차이가 표시되어야 함");
 });
 
+test("수량 일치 판정이어도 확인된 매도 체결은 보정 적용을 제공한다", async () => {
+  const { window } = reconcileWindow([tradeRow({})], () => reconcileResponse(
+    { ok: 0, partial: 0, unfilled: 0, unknown: 0 },
+    [{ trade_id: 1, symbol: "AAPL", action: "SELL", order_no: "S1",
+       ledger_qty: 0, filled_qty: 3, ledger_price: null, filled_price: 109.5,
+       sell_fill_diff: true, verdict: "ok", corrected: false }],
+  ));
+  await window.reconcileOverseasTrades();
+  const result = window.document.getElementById("overseas-reconcile-result");
+  assert(result.querySelector("[data-overseas-reconcile-apply]") !== null, "매도 체결을 적용할 수 있어야 함");
+  assert(result.textContent.includes("매도 AAPL") && result.textContent.includes("109.50"),
+    "매도 대상과 실제 체결가를 표시해야 함");
+});
+
 test("판정불가만 있으면 '보정 적용' 버튼을 내주지 않는다", async () => {
   const { window } = reconcileWindow([tradeRow({ order_no: "" })], () => reconcileResponse(
     { ok: 0, partial: 0, unfilled: 0, unknown: 1 },
