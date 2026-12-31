@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 
@@ -18,5 +19,7 @@ def test_overseas_ledger_renders_strategy_version_and_config_hash():
 
 
 def test_overseas_pages_use_metadata_aware_script_version():
+    # v20부터 메타데이터 표시를 지원한다. 이후 버전의 캐시 해시는 별도 계약에서 검증한다.
     for template in TEMPLATES:
-        assert "/static/js/overseas.js?v=20" in template.read_text(encoding="utf-8")
+        match = re.search(r"/static/js/overseas\.js\?v=(\d+)", template.read_text(encoding="utf-8"))
+        assert match and int(match.group(1)) >= 20
