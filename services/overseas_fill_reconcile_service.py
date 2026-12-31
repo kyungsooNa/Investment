@@ -14,12 +14,15 @@
 from __future__ import annotations
 
 import logging
+import math
+from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
 
 from common.types import ErrorCode, ResCommonResponse
 
 # KIS 해외 주문체결내역(TTTS3035R) 응답의 체결수량 후보 키. 표본별로 갈려서 관용 파싱한다.
 _FILLED_QTY_KEYS = ("ft_ccld_qty", "ccld_qty", "tot_ccld_qty", "FT_CCLD_QTY", "CCLD_QTY")
+_FILLED_PRICE_KEYS = ("ft_ccld_unpr3", "ft_ccld_unpr", "ccld_unpr", "FT_CCLD_UNPR3")
 _ORDER_NO_KEYS = ("odno", "ODNO")
 
 VERDICT_OK = "ok"
@@ -33,6 +36,27 @@ def _to_int(value: Any) -> int:
         return int(float(str(value).replace(",", "")))
     except (TypeError, ValueError):
         return 0
+
+
+def _parse_filled_qty(value: Any) -> Optional[int]:
+    """명시적인 0만 미체결이다. 누락/음수/소수/비유한값은 판정불가다."""
+    try:
+        qty = Decimal(str(value).replace(",", ""))
+        if qty.is_finite() and qty >= 0 and qty == qty.to_integral_value():
+            return int(qty)
+    except (InvalidOperation, ValueError, OverflowError):
+        pass
+    return None
+
+
+def _parse_filled_price(value: Any) -> Optional[float]:
+    try:
+        price = float(str(value).replace(",", ""))
+        if math.isfinite(price) and price > 0:
+            return price
+    except (TypeError, ValueError):
+        pass
+    return None
 
 
 def _first_key(row: Dict[str, Any], keys) -> str:
@@ -96,6 +120,7 @@ class OverseasFillReconcileService:
             )
 
         filled_by_order = self._filled_qty_by_order(resp.data)
+        price_by_order = self._filled_price_by_order(resp.data)
         holds = [h for h in self._ledger.get_holds() if str(h.get("exchange", "")).upper() == exchange]
 
         diffs: List[Dict[str, Any]] = []
@@ -114,15 +139,26 @@ class OverseasFillReconcileService:
                 else:
                     verdict = VERDICT_OK
 
+            ledger_price = float(hold["buy_price"])
+            filled_price = price_by_order.get(_normalize_order_no(order_no)) if filled else None
+            # 체결수량이 잔량보다 크면 이미 부분매도했을 수 있으므로 매수가를 바꾸지 않는다.
+            price_diff = (
+                filled_price is not None and 0 < filled <= ledger_qty
+                and not math.isclose(ledger_price, filled_price, rel_tol=0, abs_tol=1e-8)
+            )
             corrected = False
             if apply and verdict == VERDICT_UNFILLED:
                 corrected = self._ledger.mark_canceled(
                     hold["id"], reason=f"fill_reconcile: 미체결({start_date}~{end_date})",
                 )
-            elif apply and verdict == VERDICT_PARTIAL:
+            elif apply and (verdict == VERDICT_PARTIAL or price_diff):
+                reason = (
+                    f"fill_reconcile: 부분체결 {filled}/{ledger_qty}"
+                    if verdict == VERDICT_PARTIAL else "fill_reconcile: 체결 매수가 보정"
+                )
                 corrected = self._ledger.adjust_qty(
-                    hold["id"], filled,
-                    reason=f"fill_reconcile: 부분체결 {filled}/{ledger_qty}",
+                    hold["id"], filled, reason=reason,
+                    **({"filled_price": filled_price} if price_diff else {}),
                 )
 
             counts[verdict] += 1
@@ -132,14 +168,18 @@ class OverseasFillReconcileService:
                 "order_no": order_no,
                 "ledger_qty": ledger_qty,
                 "filled_qty": filled,
+                "ledger_price": ledger_price,
+                "filled_price": filled_price,
+                "price_diff": price_diff,
                 "verdict": verdict,
                 "corrected": corrected,
             })
 
-        if apply and (counts[VERDICT_UNFILLED] or counts[VERDICT_PARTIAL]):
+        if apply and any(diff["corrected"] for diff in diffs):
             self._logger.info(
                 f"[overseas_fill_reconcile] 원장 보정 — exchange={exchange} "
-                f"unfilled={counts[VERDICT_UNFILLED]} partial={counts[VERDICT_PARTIAL]}"
+                f"unfilled={counts[VERDICT_UNFILLED]} partial={counts[VERDICT_PARTIAL]} "
+                f"price={sum(d['corrected'] and d['price_diff'] for d in diffs)}"
             )
 
         return ResCommonResponse(
@@ -157,16 +197,18 @@ class OverseasFillReconcileService:
         )
 
     @staticmethod
-    def _filled_qty_for(filled_by_order: Dict[str, int], order_no: Any) -> Optional[int]:
+    def _filled_qty_for(filled_by_order: Dict[str, Optional[int]], order_no: Any) -> Optional[int]:
         """주문번호의 체결수량 합. 0 패딩만 다른 키는 같은 주문으로 본다. 없으면 None(모름)."""
         target = _normalize_order_no(order_no)
         if not target:
             return None
         matches = [qty for key, qty in filled_by_order.items() if _normalize_order_no(key) == target]
-        return sum(matches) if matches else None
+        if not matches or any(qty is None for qty in matches):
+            return None
+        return sum(matches)
 
     @staticmethod
-    def _filled_qty_by_order(data: Any) -> Dict[str, int]:
+    def _filled_qty_by_order(data: Any) -> Dict[str, Optional[int]]:
         """체결내역 응답에서 {주문번호: 체결수량 합}을 만든다.
 
         한 주문이 여러 체결 행으로 쪼개져 오므로 합산한다.
@@ -178,12 +220,42 @@ class OverseasFillReconcileService:
         if not isinstance(rows, list):
             return {}
 
-        totals: Dict[str, int] = {}
+        totals: Dict[str, Optional[int]] = {}
         for row in rows:
             if not isinstance(row, dict):
                 continue
             order_no = _first_key(row, _ORDER_NO_KEYS)
             if not order_no:
                 continue
-            totals[order_no] = totals.get(order_no, 0) + _to_int(_first_key(row, _FILLED_QTY_KEYS))
+            qty = _parse_filled_qty(_first_key(row, _FILLED_QTY_KEYS))
+            previous = totals.get(order_no, 0)
+            totals[order_no] = None if qty is None or previous is None else previous + qty
         return totals
+
+    @staticmethod
+    def _filled_price_by_order(data: Any) -> Dict[str, Optional[float]]:
+        """양의 체결행 모두에 유효한 단가가 있을 때만 수량가중평균을 계산한다."""
+        rows = data.get("output") if isinstance(data, dict) else data
+        if not isinstance(rows, list):
+            return {}
+        totals: Dict[str, tuple[int, float]] = {}
+        unknown = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            order_no = _normalize_order_no(_first_key(row, _ORDER_NO_KEYS))
+            if not order_no:
+                continue
+            qty = _parse_filled_qty(_first_key(row, _FILLED_QTY_KEYS))
+            if qty == 0:
+                continue
+            price = _parse_filled_price(_first_key(row, _FILLED_PRICE_KEYS))
+            if qty is None or price is None:
+                unknown.add(order_no)
+                continue
+            previous_qty, previous_value = totals.get(order_no, (0, 0.0))
+            totals[order_no] = (previous_qty + qty, previous_value + qty * price)
+        return {
+            order_no: value / qty if order_no not in unknown and math.isfinite(value) else None
+            for order_no, (qty, value) in totals.items()
+        }

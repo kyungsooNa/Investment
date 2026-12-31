@@ -204,7 +204,7 @@ def test_filled_qty_by_order_sums_rows_and_skips_unusable_ones():
     })
 
     assert totals["0001"] == 5
-    assert totals["0002"] == 0
+    assert totals["0002"] is None
     assert "" not in totals
 
 
@@ -236,3 +236,98 @@ def test_to_int_coercion(raw, expected):
     from services.overseas_fill_reconcile_service import _to_int
 
     assert _to_int(raw) == expected
+
+
+@pytest.mark.parametrize("bad_quantity", [None, "", "N/A", "-1", "1.5", "NaN", "Infinity"])
+async def test_invalid_fill_quantity_is_unknown_and_never_cancels(repo, bad_quantity):
+    repo.log_buy("AAPL", OverseasExchange.NASD, 190.0, 3, order_no="0001234")
+    service, _ = _service(repo, [{"odno": "1234", "ft_ccld_qty": bad_quantity}])
+
+    resp = await service.reconcile(start_date="20260813", end_date="20260813", apply=True)
+
+    assert resp.data["counts"]["unknown"] == 1
+    assert resp.data["diffs"][0]["filled_qty"] is None
+    assert resp.data["diffs"][0]["corrected"] is False
+    assert repo.get_holds()[0]["qty"] == 3
+
+
+async def test_invalid_split_execution_cannot_shrink_order(repo):
+    repo.log_buy("AAPL", OverseasExchange.NASD, 190.0, 3, order_no="0001234")
+    service, _ = _service(repo, [
+        {"odno": "1234", "ft_ccld_qty": "1"},
+        {"odno": "0001234", "ft_ccld_qty": ""},
+    ])
+
+    resp = await service.reconcile(start_date="20260813", end_date="20260813", apply=True)
+
+    assert resp.data["counts"]["unknown"] == 1
+    assert repo.get_holds()[0]["qty"] == 3
+
+
+async def test_confirmed_full_fill_corrects_buy_cost_basis(repo):
+    repo.log_buy("AAPL", OverseasExchange.NASD, 190.0, 3, order_no="0001234")
+    service, _ = _service(repo, [
+        {"odno": "1234", "ft_ccld_qty": "1", "ft_ccld_unpr3": "187.00"},
+        {"odno": "0001234", "ft_ccld_qty": "2", "ft_ccld_unpr3": "190.00"},
+    ])
+
+    preview = await service.reconcile(start_date="20260813", end_date="20260813")
+    assert preview.data["diffs"][0]["filled_price"] == pytest.approx(189.0)
+    assert preview.data["diffs"][0]["price_diff"] is True
+    assert repo.get_holds()[0]["buy_price"] == 190.0
+
+    resp = await service.reconcile(start_date="20260813", end_date="20260813", apply=True)
+
+    assert resp.data["counts"]["ok"] == 1
+    assert resp.data["diffs"][0]["corrected"] is True
+    assert repo.get_holds()[0]["buy_price"] == pytest.approx(189.0)
+    repo.log_sell("AAPL", 192.0)
+    assert repo.get_summary()["avg_return"] == pytest.approx(
+        repo.calculate_return(189.0, 192.0)
+    )
+
+
+async def test_confirmed_partial_fill_updates_qty_and_weighted_price(repo):
+    repo.log_buy("AAPL", OverseasExchange.NASD, 190.0, 5, order_no="0001234")
+    service, _ = _service(repo, [
+        {"odno": "1234", "ft_ccld_qty": "2", "ft_ccld_unpr3": "185.50"},
+        {"odno": "1234", "ft_ccld_qty": "1", "ft_ccld_unpr3": "188.50"},
+    ])
+
+    resp = await service.reconcile(start_date="20260813", end_date="20260813", apply=True)
+
+    assert resp.data["counts"]["partial"] == 1
+    assert repo.get_holds()[0]["qty"] == 3
+    assert repo.get_holds()[0]["buy_price"] == pytest.approx(186.50)
+
+
+@pytest.mark.parametrize("missing_price", [None, "", "not a price", "0", "-1", "NaN", "Infinity"])
+async def test_incomplete_fill_price_keeps_original_cost_basis(repo, missing_price):
+    repo.log_buy("AAPL", OverseasExchange.NASD, 190.0, 3, order_no="0001234")
+    service, _ = _service(repo, [
+        {"odno": "1234", "ft_ccld_qty": "1", "ft_ccld_unpr3": "185"},
+        {"odno": "1234", "ft_ccld_qty": "1", "ft_ccld_unpr3": missing_price},
+    ])
+
+    resp = await service.reconcile(start_date="20260813", end_date="20260813", apply=True)
+
+    assert resp.data["counts"]["partial"] == 1
+    assert resp.data["diffs"][0]["filled_price"] is None
+    assert repo.get_holds()[0]["qty"] == 2
+    assert repo.get_holds()[0]["buy_price"] == 190.0
+
+
+async def test_fill_price_does_not_rewrite_already_partly_sold_lot(repo):
+    repo.log_buy("AAPL", OverseasExchange.NASD, 190.0, 3, order_no="0001234")
+    repo.log_sell("AAPL", 200.0, qty=1)
+    service, _ = _service(repo, [
+        {"odno": "1234", "ft_ccld_qty": "3", "ft_ccld_unpr3": "185"},
+    ])
+
+    resp = await service.reconcile(start_date="20260813", end_date="20260813", apply=True)
+
+    assert resp.data["counts"]["ok"] == 1
+    assert resp.data["diffs"][0]["price_diff"] is False
+    assert repo.get_holds()[0]["buy_price"] == 190.0
+    sold = [trade for trade in repo.get_all_trades() if trade["status"] == "SOLD"]
+    assert sold[0]["buy_price"] == 190.0
