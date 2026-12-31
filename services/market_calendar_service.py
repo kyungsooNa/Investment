@@ -129,8 +129,11 @@ class MarketCalendarService:
         if holiday_data and holiday_data.rt_cd == "0" and holiday_data.data and "output" in holiday_data.data:
             for day_info in holiday_data.data["output"]:
                 date_str = day_info["bass_dt"]
-                # 영업일이면서 거래일이어야 개장일
-                is_open = (day_info["bzdy_yn"] == "Y" and day_info["tr_day_yn"] == "Y")
+                # 연말 휴장일에는 영업일·거래일이 모두 Y여도 개장일은 N이다.
+                if "opnd_yn" in day_info:
+                    is_open = day_info["opnd_yn"] == "Y"
+                else:
+                    is_open = day_info["bzdy_yn"] == "Y" and day_info["tr_day_yn"] == "Y"
                 self._business_days_cache[date_str] = is_open
             self._synced_months.add(target_month)
         else:

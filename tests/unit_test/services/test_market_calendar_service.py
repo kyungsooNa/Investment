@@ -196,6 +196,24 @@ async def test_get_latest_trading_date_outer_exception(manager, mock_deps):
         assert "최근 영업일 조회 실패" in logger.error.call_args[0][0]
 
 @pytest.mark.asyncio
+async def test_year_end_market_closure_and_next_open_day(manager, mock_broker):
+    broker, _ = mock_broker
+    manager.set_broker(broker)
+    response = ResCommonResponse(
+        rt_cd="0", msg1="OK", data={"output": [
+            {"bass_dt": "20261231", "bzdy_yn": "Y", "tr_day_yn": "Y", "opnd_yn": "N"},
+            {"bass_dt": "20270101", "bzdy_yn": "N", "tr_day_yn": "Y", "opnd_yn": "N"},
+            {"bass_dt": "20270104", "bzdy_yn": "Y", "tr_day_yn": "Y", "opnd_yn": "Y"},
+        ]},
+    )
+
+    broker.check_holiday = AsyncMock(return_value=response)
+    assert await manager.is_business_day("20261231") is False
+    assert await manager.get_next_open_day("20261230") == "20270104"
+    assert await manager.is_business_day("20270104") is True
+
+
+@pytest.mark.asyncio
 async def test_is_business_day_cache_logic(manager, mock_deps, mock_broker):
     """is_business_day 호출 시 API 1회 호출 후 캐싱되는지 테스트"""
     tm, logger = mock_deps
