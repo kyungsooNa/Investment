@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import sqlite3
 from dataclasses import dataclass
@@ -227,10 +228,15 @@ class OverseasTradeRepository:
             )
         return cur.rowcount > 0
 
-    def adjust_qty(self, trade_id: int, filled_qty: int, reason: str = "") -> bool:
-        """부분체결 lot 의 수량을 체결분으로 줄인다. 0 이면 CANCELED 로 넘긴다."""
+    def adjust_qty(
+        self, trade_id: int, filled_qty: int, reason: str = "", *,
+        filled_price: Optional[float] = None,
+    ) -> bool:
+        """부분체결 수량을 줄이고 확인된 매수가가 있으면 함께 보정한다."""
         filled = int(filled_qty)
         if filled < 0:
+            return False
+        if filled_price is not None and (not math.isfinite(filled_price) or filled_price <= 0):
             return False
         row = self._db.execute(
             "SELECT qty FROM overseas_trades WHERE id=? AND status='HOLD'",
@@ -242,8 +248,9 @@ class OverseasTradeRepository:
             return self.mark_canceled(trade_id, reason=reason)
         with self._db:
             cur = self._db.execute(
-                "UPDATE overseas_trades SET qty=?, reason=? WHERE id=? AND status='HOLD'",
-                (filled, reason, int(trade_id)),
+                "UPDATE overseas_trades SET qty=?, buy_price=COALESCE(?, buy_price), reason=? "
+                "WHERE id=? AND status='HOLD' AND qty>=?",
+                (filled, filled_price, reason, int(trade_id), filled),
             )
         return cur.rowcount > 0
 

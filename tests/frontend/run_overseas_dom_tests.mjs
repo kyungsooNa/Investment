@@ -907,6 +907,21 @@ test("보정 대상이 없으면 '보정 적용' 버튼을 내주지 않는다",
     "고칠 게 없는데 원장 변경 버튼을 노출하면 안 됨");
 });
 
+test("수량이 일치해도 매수가 차이가 있으면 보정 적용을 제공한다", async () => {
+  const { window } = reconcileWindow([tradeRow({})], () => reconcileResponse(
+    { ok: 1, partial: 0, unfilled: 0, unknown: 0 },
+    [{ trade_id: 1, symbol: "AAPL", order_no: "0001234", ledger_qty: 3, filled_qty: 3,
+       ledger_price: 190, filled_price: 189.25, price_diff: true, verdict: "ok", corrected: false }],
+  ));
+
+  await window.reconcileOverseasTrades();
+
+  const result = window.document.getElementById("overseas-reconcile-result");
+  assert(result.querySelector("[data-overseas-reconcile-apply]") !== null, "매수가 보정도 적용 가능해야 함");
+  assert(result.textContent.includes("189.25") && result.textContent.includes("190.00"),
+    "원장가와 체결가 차이가 표시되어야 함");
+});
+
 test("판정불가만 있으면 '보정 적용' 버튼을 내주지 않는다", async () => {
   const { window } = reconcileWindow([tradeRow({ order_no: "" })], () => reconcileResponse(
     { ok: 0, partial: 0, unfilled: 0, unknown: 1 },
