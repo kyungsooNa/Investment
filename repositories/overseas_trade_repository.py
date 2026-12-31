@@ -59,6 +59,7 @@ CREATE INDEX IF NOT EXISTS idx_overseas_trades_symbol_status
 CREATE TABLE IF NOT EXISTS overseas_pending_sells (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     order_no TEXT NOT NULL,
+    order_key TEXT NOT NULL,
     order_date TEXT NOT NULL,
     symbol TEXT NOT NULL,
     exchange TEXT NOT NULL,
@@ -70,7 +71,7 @@ CREATE TABLE IF NOT EXISTS overseas_pending_sells (
     filled_price REAL,
     canceled INTEGER NOT NULL DEFAULT 0,
     settled INTEGER NOT NULL DEFAULT 0,
-    UNIQUE(order_no, exchange, order_date)
+    UNIQUE(order_key, exchange, order_date)
 );
 CREATE TABLE IF NOT EXISTS overseas_sell_fill_lots (
     order_id INTEGER NOT NULL,
@@ -317,9 +318,9 @@ class OverseasTradeRepository:
             last_id = self._db.execute("SELECT COALESCE(MAX(id), 0) FROM overseas_trades").fetchone()[0]
             self._db.execute(
                 "INSERT OR IGNORE INTO overseas_pending_sells "
-                "(order_no, order_date, symbol, exchange, qty, source, reason, max_trade_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (str(order_no).strip(), day, str(symbol).upper(), self._exchange_value(exchange),
+                "(order_no, order_key, order_date, symbol, exchange, qty, source, reason, max_trade_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (str(order_no).strip(), self._order_key(order_no), day, str(symbol).upper(), self._exchange_value(exchange),
                  int(qty), source, reason, last_id),
             )
 
@@ -335,7 +336,7 @@ class OverseasTradeRepository:
 
     def mark_sell_canceled(self, symbol: str, exchange, order_no: str) -> None:
         """취소 접수 후에도 체결 대사를 거쳐야 대기 기록을 종결한다."""
-        target = str(order_no).lstrip("0") or "0"
+        target = self._order_key(order_no)
         with self._lock, self._db:
             rows = self._db.execute(
                 "SELECT id, order_no FROM overseas_pending_sells "
@@ -343,7 +344,7 @@ class OverseasTradeRepository:
                 (str(symbol).upper(), self._exchange_value(exchange)),
             ).fetchall()
             for row in rows:
-                if (row["order_no"].lstrip("0") or "0") == target:
+                if self._order_key(row["order_no"]) == target:
                     self._db.execute(
                         "UPDATE overseas_pending_sells SET canceled=1 WHERE id=?", (row["id"],),
                     )
@@ -452,6 +453,11 @@ class OverseasTradeRepository:
         return round(profit / buy * 100, 2)
 
     # ---- 내부 ----
+
+    @staticmethod
+    def _order_key(order_no: str) -> str:
+        text = str(order_no).strip()
+        return (text.lstrip("0") or "0") if text.isdecimal() else text
 
     @staticmethod
     def _exchange_value(exchange) -> str:

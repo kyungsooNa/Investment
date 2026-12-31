@@ -235,3 +235,14 @@ async def test_unknown_fill_after_cancel_keeps_pending_record(setup):
     setup.repo.mark_sell_canceled("AAPL", OverseasExchange.NASD, "1234")
     await _reconcile(setup, "", None)
     assert len(setup.repo.get_pending_sell_orders()) == 1
+
+async def test_padded_duplicate_order_cannot_realize_the_same_fill_twice(setup):
+    s = setup
+    await _accept(s)
+    s.repo.record_pending_sell(
+        "AAPL", OverseasExchange.NASD, 3, "1234",
+        order_date="20261230", source=STRATEGY,
+    )
+    assert len(s.repo.get_pending_sell_orders()) == 1
+    await _reconcile(s, "1", "108")
+    assert s.repo.get_holds()[0]["qty"] == 2
