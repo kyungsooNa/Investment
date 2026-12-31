@@ -239,7 +239,7 @@ async def cancel_overseas_order(req: OverseasCancelRequest, request: Request):
     ledger = getattr(ctx, "overseas_trade_repository", None)
     if ledger is not None and getattr(resp, "rt_cd", None) == ErrorCode.SUCCESS.value:
         try:
-            await ledger.mark_sell_canceled_async(req.symbol, req.exchange, req.original_order_no)
+            await ledger.mark_sell_canceled_async(req.symbol, req.exchange, req.original_order_no, req.qty)
         except Exception as e:
             ctx.logger.warning(f"[overseas_order] 매도 취소 원장 기록 실패: {e}")
     return _serialize_response(resp)

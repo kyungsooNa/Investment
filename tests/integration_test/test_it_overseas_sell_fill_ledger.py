@@ -223,7 +223,7 @@ async def test_missing_broker_order_number_does_not_simulate_a_fill(setup):
 async def test_cancel_is_settled_only_after_confirmed_final_fill(setup, filled_qty, price):
     s = setup
     await _accept(s)
-    await s.repo.mark_sell_canceled_async("AAPL", OverseasExchange.NASD, "1234")
+    await s.repo.mark_sell_canceled_async("AAPL", OverseasExchange.NASD, "1234", 3)
     assert len(s.repo.get_pending_sell_orders()) == 1
     await _reconcile(s, filled_qty, price)
     assert s.repo.get_holds()[0]["qty"] == 3 - int(filled_qty)
@@ -232,7 +232,7 @@ async def test_cancel_is_settled_only_after_confirmed_final_fill(setup, filled_q
 
 async def test_unknown_fill_after_cancel_keeps_pending_record(setup):
     await _accept(setup)
-    setup.repo.mark_sell_canceled("AAPL", OverseasExchange.NASD, "1234")
+    setup.repo.mark_sell_canceled("AAPL", OverseasExchange.NASD, "1234", 3)
     await _reconcile(setup, "", None)
     assert len(setup.repo.get_pending_sell_orders()) == 1
 
@@ -246,3 +246,13 @@ async def test_padded_duplicate_order_cannot_realize_the_same_fill_twice(setup):
     assert len(s.repo.get_pending_sell_orders()) == 1
     await _reconcile(s, "1", "108")
     assert s.repo.get_holds()[0]["qty"] == 2
+
+async def test_partial_cancel_keeps_the_uncanceled_order_open(setup):
+    s = setup
+    await _accept(s)
+    s.repo.mark_sell_canceled("AAPL", OverseasExchange.NASD, "1234", 1)
+    await _reconcile(s, "0", None)
+    assert len(s.repo.get_pending_sell_orders()) == 1
+    await _reconcile(s, "2", "108")
+    assert s.repo.get_holds()[0]["qty"] == 1
+    assert s.repo.get_pending_sell_orders() == []

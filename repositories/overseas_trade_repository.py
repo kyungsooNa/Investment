@@ -69,7 +69,7 @@ CREATE TABLE IF NOT EXISTS overseas_pending_sells (
     max_trade_id INTEGER NOT NULL,
     filled_qty INTEGER NOT NULL DEFAULT 0,
     filled_price REAL,
-    canceled INTEGER NOT NULL DEFAULT 0,
+    canceled_qty INTEGER NOT NULL DEFAULT 0,
     settled INTEGER NOT NULL DEFAULT 0,
     UNIQUE(order_key, exchange, order_date)
 );
@@ -331,11 +331,13 @@ class OverseasTradeRepository:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    async def mark_sell_canceled_async(self, symbol: str, exchange, order_no: str) -> None:
-        await asyncio.to_thread(self.mark_sell_canceled, symbol, exchange, order_no)
+    async def mark_sell_canceled_async(self, symbol: str, exchange, order_no: str, qty: int) -> None:
+        await asyncio.to_thread(self.mark_sell_canceled, symbol, exchange, order_no, qty)
 
-    def mark_sell_canceled(self, symbol: str, exchange, order_no: str) -> None:
+    def mark_sell_canceled(self, symbol: str, exchange, order_no: str, qty: int) -> None:
         """취소 접수 후에도 체결 대사를 거쳐야 대기 기록을 종결한다."""
+        if qty <= 0:
+            return
         target = self._order_key(order_no)
         with self._lock, self._db:
             rows = self._db.execute(
@@ -346,7 +348,8 @@ class OverseasTradeRepository:
             for row in rows:
                 if self._order_key(row["order_no"]) == target:
                     self._db.execute(
-                        "UPDATE overseas_pending_sells SET canceled=1 WHERE id=?", (row["id"],),
+                        "UPDATE overseas_pending_sells SET canceled_qty=MAX(canceled_qty, ?) WHERE id=?",
+                        (qty, row["id"]),
                     )
                     break
 
@@ -390,9 +393,9 @@ class OverseasTradeRepository:
                 )
             self._db.execute(
                 "UPDATE overseas_pending_sells SET filled_qty=?, filled_price=?, settled=? WHERE id=?",
-                (filled_qty, filled_price, int(bool(order["canceled"]) or filled_qty == order["qty"]), order_id),
+                (filled_qty, filled_price, int(filled_qty + order["canceled_qty"] >= order["qty"]), order_id),
             )
-            return delta > 0 or order["filled_price"] != filled_price or bool(order["canceled"])
+            return delta > 0 or order["filled_price"] != filled_price or filled_qty + order["canceled_qty"] >= order["qty"]
 
     # ---- 조회 ----
 

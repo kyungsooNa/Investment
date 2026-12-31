@@ -198,7 +198,7 @@ class OverseasFillReconcileService:
             )
             change = bool(valid and (
                 (filled > 0 and (filled > order["filled_qty"] or price != order["filled_price"]))
-                or order["canceled"]
+                or (order["canceled_qty"] > 0 and filled + order["canceled_qty"] >= order["qty"])
             ))
             corrected = bool(
                 apply and change and self._ledger.apply_sell_fill(order["id"], filled, price)

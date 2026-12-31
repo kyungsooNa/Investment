@@ -191,7 +191,7 @@ class OverseasOrderExecutionService:
         )
         if self._ledger is not None and getattr(resp, "rt_cd", None) == ErrorCode.SUCCESS.value:
             try:
-                await self._ledger.mark_sell_canceled_async(code, ex, order_no)
+                await self._ledger.mark_sell_canceled_async(code, ex, order_no, int(qty))
             except Exception as e:
                 self._logger.warning({"event": "overseas_sell_cancel_ledger_error", "error": str(e)})
         return resp
