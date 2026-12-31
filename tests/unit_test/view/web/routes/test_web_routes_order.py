@@ -492,6 +492,7 @@ async def test_overseas_buy_records_broker_order_no(web_client, mock_web_ctx):
 
 @pytest.mark.asyncio
 async def test_successful_overseas_sell_is_pending_until_confirmed(web_client, mock_web_ctx):
+    from unittest.mock import AsyncMock
     from common.overseas_types import OverseasOrderReport
     mock_web_ctx.market_mode = "overseas_us"
     _install_overseas_manual_service(mock_web_ctx, resp=ResCommonResponse(
