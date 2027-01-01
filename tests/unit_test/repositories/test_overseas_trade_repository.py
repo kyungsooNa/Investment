@@ -417,3 +417,11 @@ def test_existing_db_migration_does_not_invent_entry_links(tmp_path):
     migrated = OverseasTradeRepository(db_path=path)
     assert migrated.get_all_trades()[0]["entry_id"] == 0
     assert migrated.get_entry_performance()["summary"]["unlinked_rows"] == 1
+
+
+def test_exact_break_even_after_cost_is_not_counted_as_a_win(repo):
+    repo.log_buy("AAPL", OverseasExchange.NASD, 39.9, 1)
+    repo.log_sell("AAPL", 40.1)
+    performance = repo.get_entry_performance()
+    assert performance["closed_entries"][0]["net_profit"] == 0
+    assert performance["summary"]["win_rate"] == 0

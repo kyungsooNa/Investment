@@ -27,6 +27,7 @@ import sqlite3
 from threading import RLock
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Optional
 
 from common.overseas_types import OverseasExchange
@@ -461,7 +462,7 @@ class OverseasTradeRepository:
 
         closed = []
         open_entries = canceled_entries = 0
-        fee = US_COMMISSION_PCT_PER_SIDE / 100
+        fee = Decimal(str(US_COMMISSION_PCT_PER_SIDE)) / 100
         for entry_id, parts in groups.items():
             if any(row["status"] == "HOLD" for row in parts):
                 open_entries += 1
@@ -471,8 +472,8 @@ class OverseasTradeRepository:
                 canceled_entries += 1
                 continue
             qty = sum(row["qty"] for row in sold)
-            buy_value = sum(row["buy_price"] * row["qty"] for row in sold)
-            sell_value = sum(row["sell_price"] * row["qty"] for row in sold)
+            buy_value = sum(Decimal(str(row["buy_price"])) * row["qty"] for row in sold)
+            sell_value = sum(Decimal(str(row["sell_price"])) * row["qty"] for row in sold)
             if buy_value <= 0:
                 continue
             net_profit = sell_value - buy_value - (buy_value + sell_value) * fee
@@ -484,8 +485,8 @@ class OverseasTradeRepository:
                 "config_hash": parts[0]["config_hash"],
                 "buy_date": parts[0]["buy_date"],
                 "sell_date": max(row["sell_date"] or "" for row in sold),
-                "qty": qty, "net_profit": net_profit,
-                "return_rate": net_profit / buy_value * 100,
+                "qty": qty, "net_profit": float(net_profit),
+                "return_rate": float(net_profit / buy_value * 100),
                 "status": "SOLD",
             })
         count = len(closed)
