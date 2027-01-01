@@ -490,13 +490,17 @@ class OverseasTradeRepository:
                 "status": "SOLD",
             })
         count = len(closed)
+        # 퍼센트 표시는 화면의 Math.round와 맞추고 금액 계산은 Decimal로 유지한다.
+        def display_rate(value):
+            return math.floor(value * 100 + 0.5) / 100
+
         return {
             "summary": {
                 "total_entries": len(groups) - canceled_entries,
                 "closed_entries": count, "open_entries": open_entries,
                 "canceled_entries": canceled_entries, "unlinked_rows": unlinked,
-                "win_rate": round(sum(row["net_profit"] > 0 for row in closed) / count * 100, 2) if count else 0.0,
-                "avg_return": round(sum(row["return_rate"] for row in closed) / count, 2) if count else 0.0,
+                "win_rate": display_rate(sum(row["net_profit"] > 0 for row in closed) * 100 / count) if count else 0.0,
+                "avg_return": display_rate(sum(row["return_rate"] for row in closed) / count) if count else 0.0,
             },
             "closed_entries": closed,
         }

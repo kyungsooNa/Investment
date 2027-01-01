@@ -425,3 +425,17 @@ def test_exact_break_even_after_cost_is_not_counted_as_a_win(repo):
     performance = repo.get_entry_performance()
     assert performance["closed_entries"][0]["net_profit"] == 0
     assert performance["summary"]["win_rate"] == 0
+
+
+def test_entry_summary_rounding_matches_the_screen(repo):
+    repo.log_buy("AAPL", OverseasExchange.NASD, 100, 1)
+    repo.log_sell("AAPL", 110)
+    assert repo.get_entry_performance()["summary"]["avg_return"] == 9.48
+
+
+def test_entry_win_rate_rounding_matches_the_screen(repo):
+    for index in range(32):
+        symbol = f"T{index}"
+        repo.log_buy(symbol, OverseasExchange.NASD, 100, 1)
+        repo.log_sell(symbol, 110 if index == 0 else 90)
+    assert repo.get_entry_performance()["summary"]["win_rate"] == 3.13
