@@ -1396,4 +1396,107 @@ test("S&P 500 조회가 실패해도 수익률 차트는 그대로 두고 이유
   assert(window.document.getElementById("overseas-yield-note").textContent.includes("S&P 500"), "비교선이 없는 이유를 알려야 함");
 });
 
+
+/* ── 전략 버전·설정별 성과 분리 ── */
+const COHORT_LEDGER = [
+  tradeRow({ id: 1, source: RSI, symbol: "OLD", strategy_version: "1", config_hash: "rsi-old",
+    status: "SOLD", sell_date: "2026-08-14 23:00:00", return_rate: -4 }),
+  tradeRow({ id: 2, source: RSI, symbol: "NEW", strategy_version: "2", config_hash: "rsi-new" }),
+  tradeRow({ id: 3, source: VBO, symbol: "WIN", strategy_version: "1", config_hash: "vbo-a",
+    status: "SOLD", sell_date: "2026-08-17 23:00:00", return_rate: 3 }),
+  tradeRow({ id: 4, source: VBO, symbol: "LOSS", strategy_version: "1", config_hash: "vbo-b",
+    status: "SOLD", sell_date: "2026-08-18 23:00:00", return_rate: -7 }),
+  tradeRow({ id: 5, source: RSI, symbol: "LEGACY", strategy_version: "", config_hash: "",
+    status: "SOLD", sell_date: "2026-08-13 23:00:00", return_rate: 9 }),
+];
+
+function pickCohort(window, source, version, hash) {
+  const select = window.document.getElementById("overseas-trade-cohort");
+  assert(select, "버전·설정 선택이 있어야 함");
+  select.value = JSON.stringify([source, version, hash]);
+  assert(select.selectedIndex > 0, "선택 가능한 조합이어야 함");
+  select.dispatchEvent(new window.Event("change", { bubbles: true }));
+}
+
+test("RSI2 v2를 고르면 v1 손실을 섞지 않고 청산 표본 없음으로 표시한다", async () => {
+  const { window, result, symbols, pick } = await makeLedgerWindow(COHORT_LEDGER);
+  pick("RSI2Pullback");
+  assert(result.textContent.includes("합산"), "여러 버전의 합산임을 알려야 함");
+  pickCohort(window, RSI, "2", "rsi-new");
+  assert(symbols("HOLD") === "NEW" && symbols("SOLD") === "", "v2 거래만 보여야 함");
+  const text = result.textContent.replace(/\s+/g, " ");
+  assert(text.includes("총 1건 · 청산 0건"), "v2 보유 수량 기준이어야 함");
+  assert(text.includes("승률 —") && !text.includes("승률 0%"), "미청산을 승률 0%로 해석하면 안 됨");
+  assert(text.includes("청산 기록이 없습니다"), "평가할 표본이 없음을 표시해야 함");
+});
+
+test("같은 전략 버전이라도 설정 해시별 성과를 따로 계산한다", async () => {
+  const { window, result, symbols, pick } = await makeLedgerWindow(COHORT_LEDGER);
+  pick("LarryWilliamsVBO");
+  pickCohort(window, VBO, "1", "vbo-a");
+  assert(symbols("SOLD") === "WIN", "다른 설정의 손실을 섞으면 안 됨");
+  assert(result.textContent.includes("승률 100%") && result.textContent.includes("평균 수익률 3%"),
+    "선택한 설정의 성과여야 함");
+  pickCohort(window, VBO, "1", "vbo-b");
+  assert(symbols("SOLD") === "LOSS", "설정 변경이 거래 표에 적용되어야 함");
+  assert(result.textContent.includes("승률 0%") && result.textContent.includes("평균 수익률 -7%"),
+    "다른 설정의 수익을 섞으면 안 됨");
+});
+
+test("버전·설정이 없는 과거 기록은 알려진 버전과 별도로 고를 수 있다", async () => {
+  const { window, result, symbols, pick } = await makeLedgerWindow(COHORT_LEDGER);
+  pick("RSI2Pullback");
+  pickCohort(window, RSI, "", "");
+  assert(symbols("SOLD") === "LEGACY", "과거 기록을 현행 버전으로 추정하면 안 됨");
+  assert(result.textContent.includes("미기록"), "버전/설정이 없는 사실을 표시해야 함");
+  assert(result.textContent.includes("부분청산"), "청산 행 기준 통계의 한계를 표시해야 함");
+});
+
+test("새로고침은 선택한 버전·설정을 유지하고 사라진 조합은 전체로 복귀한다", async () => {
+  const { window, state, pick } = await makeLedgerWindow(COHORT_LEDGER);
+  const selection = () => window.document.getElementById("overseas-trade-cohort").value;
+  pick("LarryWilliamsVBO");
+  pickCohort(window, VBO, "1", "vbo-a");
+  await window.loadOverseasTrades();
+  assert(selection() === JSON.stringify([VBO, "1", "vbo-a"]), "새로고침 후 선택을 유지해야 함");
+  state.trades = COHORT_LEDGER.filter((t) => t.config_hash !== "vbo-a");
+  await window.loadOverseasTrades();
+  assert(selection() === "ALL", "사라진 설정에 고정되어 빈 성과를 보여주면 안 됨");
+  pickCohort(window, VBO, "1", "vbo-b");
+  pick("RSI2Pullback");
+  assert(selection() === "ALL", "전략을 바꾸면 이전 전략의 설정을 초기화해야 함");
+});
+
+test("버전·설정 필터는 차트에도 적용하고 전략 색을 유지한다", async () => {
+  const { window, charts, pick } = await makeYieldWindow({ trades: COHORT_LEDGER });
+  const color = charts.at(-1).data.datasets.find((d) => d.label === "LarryWilliamsVBO").borderColor;
+  pick("LarryWilliamsVBO");
+  pickCohort(window, VBO, "1", "vbo-a");
+  let datasets = charts.at(-1).data.datasets;
+  assert(datasets.length === 1 && datasets[0].data.at(-1).y === 3, "차트가 선택한 설정의 요약과 같아야 함");
+  assert(datasets[0].borderColor === color, "설정을 바꿔도 전략 색을 유지해야 함");
+  pick("RSI2Pullback");
+  pickCohort(window, RSI, "2", "rsi-new");
+  assert(window.document.getElementById("overseas-yield-chart").textContent.includes("매도 완료된 거래가 없"),
+    "청산이 없는 버전에는 이전 차트를 남기면 안 됨");
+});
+
+test("전체 전략에서 버전·설정을 고를 때 같은 버전명인 다른 전략을 섞지 않는다", async () => {
+  const { window, charts } = await makeYieldWindow({ trades: COHORT_LEDGER });
+  pickCohort(window, VBO, "1", "vbo-a");
+  const datasets = charts.at(-1).data.datasets;
+  assert(datasets.length === 1 && datasets[0].label === "LarryWilliamsVBO", "선택한 전략의 계열만 그려야 함");
+  assert(datasets[0].data.at(-1).y === 3, "합산한 동일 계열을 중복으로 그리면 안 됨");
+});
+
+test("선택 옵션의 버전과 설정 텍스트는 HTML로 실행되지 않는다", async () => {
+  const bad = '<img src=x onerror=alert(1)>';
+  const { window, symbols, result } = await makeLedgerWindow([
+    tradeRow({ source: RSI, strategy_version: bad, config_hash: 'a"b<c' }),
+  ]);
+  assert(!result.querySelector("img"), "버전·설정 정보는 HTML로 삽입하면 안 됨");
+  pickCohort(window, RSI, bad, 'a"b<c');
+  assert(symbols("HOLD") === "AAPL", "특수문자 조합도 정확히 고를 수 있어야 함");
+});
+
 await run();

@@ -75,6 +75,12 @@ jobs:
         python -m pip install --upgrade pip
         pip install -r requirements-dev.txt
 
+    - name: Install frontend test dependencies
+      run: npm install --prefix tests/frontend --ignore-scripts --no-audit --no-fund
+
+    - name: Run overseas DOM regressions
+      run: node tests/frontend/run_overseas_dom_tests.mjs
+
     - name: Create Mock Config and Data
       run: |
         mkdir -p config data

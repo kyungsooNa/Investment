@@ -460,6 +460,43 @@ const OVERSEAS_TRADE_SECTIONS = [
 ];
 let _overseasLedger = { summary: {}, trades: [] };
 let _overseasTradeStrategy = 'ALL';
+let _overseasTradeCohort = 'ALL';
+
+function _overseasCohortKey(trade) {
+    return JSON.stringify([
+        trade.source || '', String(trade.strategy_version ?? ''), String(trade.config_hash ?? ''),
+    ]);
+}
+
+function _overseasTradeCohorts(trades) {
+    const groups = new Map();
+    trades.forEach(trade => {
+        const key = _overseasCohortKey(trade);
+        if (!groups.has(key)) {
+            groups.set(key, {
+                key, source: trade.source || '', version: String(trade.strategy_version ?? ''),
+                hash: String(trade.config_hash ?? ''), sold: 0,
+            });
+        }
+        if (trade.status === 'SOLD') groups.get(key).sold += 1;
+    });
+    return [...groups.values()].sort((a, b) => a.key.localeCompare(b.key));
+}
+
+function _overseasSelectedTrades() {
+    return _overseasLedger.trades.filter(trade =>
+        (_overseasTradeStrategy === 'ALL' || (trade.source || '') === _overseasTradeStrategy)
+        && (_overseasTradeCohort === 'ALL' || _overseasCohortKey(trade) === _overseasTradeCohort));
+}
+
+function _selectOverseasTradeCohort(key) {
+    _overseasTradeCohort = key;
+    if (window.Paginator) {
+        OVERSEAS_TRADE_SECTIONS.forEach(({ status }) => window.Paginator.reset(`overseas-trades-${status}`));
+    }
+    _renderOverseasTrades();
+    _renderOverseasYieldChart();
+}
 
 /** 전략 하나의 성과. 산식은 서버 OverseasTradeRepository.get_summary 와 같다. */
 function _overseasStrategySummary(trades) {
@@ -562,8 +599,11 @@ function _renderOverseasYieldChart() {
     if (!container) return;
     document.getElementById('overseas-yield-panel').style.display = '';
 
-    const trades = _overseasLedger.trades;
-    const datasets = ['ALL', ..._overseasTradeSources(trades)].map((source, index) => {
+    const trades = _overseasSelectedTrades();
+    const visibleSource = _overseasTradeCohort === 'ALL'
+        ? _overseasTradeStrategy : (trades[0]?.source || '');
+    // 전체 원장의 출처 순서로 색을 고정해 설정을 바꿔도 같은 전략의 색을 유지한다.
+    const datasets = ['ALL', ..._overseasTradeSources(_overseasLedger.trades)].map((source, index) => {
         const isAll = source === 'ALL';
         const color = OVERSEAS_YIELD_COLORS[index % OVERSEAS_YIELD_COLORS.length];
         return {
@@ -576,7 +616,7 @@ function _renderOverseasYieldChart() {
             pointRadius: 3,
         };
     }).filter(({ source, data }) => data.length
-        && (_overseasTradeStrategy === 'ALL' || source === _overseasTradeStrategy));
+        && (visibleSource === 'ALL' || source === visibleSource));
 
     if (!datasets.length || typeof window.Chart !== 'function') {
         container.innerHTML = `<div class="virtual-chart-empty">${datasets.length
@@ -634,6 +674,7 @@ function _overseasTradeSources(trades) {
 
 function _selectOverseasTradeStrategy(source) {
     _overseasTradeStrategy = source;
+    _overseasTradeCohort = 'ALL';
     if (window.Paginator) {
         OVERSEAS_TRADE_SECTIONS.forEach(({ status }) => window.Paginator.reset(`overseas-trades-${status}`));
     }
@@ -648,8 +689,24 @@ function _renderOverseasTrades() {
     const sources = _overseasTradeSources(all);
     if (!sources.includes(_overseasTradeStrategy)) _overseasTradeStrategy = 'ALL';
     const isAll = _overseasTradeStrategy === 'ALL';
-    const trades = isAll ? all : all.filter(trade => (trade.source || '') === _overseasTradeStrategy);
-    const summary = isAll ? _overseasLedger.summary : _overseasStrategySummary(trades);
+    const strategyTrades = isAll ? all : all.filter(trade => (trade.source || '') === _overseasTradeStrategy);
+    const cohorts = _overseasTradeCohorts(strategyTrades);
+    if (!cohorts.some(cohort => cohort.key === _overseasTradeCohort)) _overseasTradeCohort = 'ALL';
+    const trades = _overseasSelectedTrades();
+    const summary = isAll && _overseasTradeCohort === 'ALL'
+        ? _overseasLedger.summary : _overseasStrategySummary(trades);
+    const selectedCohort = cohorts.find(cohort => cohort.key === _overseasTradeCohort);
+    const noClosedCohort = selectedCohort && !summary.sold_trades;
+    const winRate = noClosedCohort ? '—' : `${Number(summary.win_rate) || 0}%`;
+    const avgReturn = noClosedCohort ? '—' : `${Number(summary.avg_return) || 0}%`;
+    const cohortOptions = cohorts.map(cohort => {
+        const label = `${_overseasSourceLabel(cohort.source)} · ${cohort.version ? 'v' + cohort.version : '버전 미기록'} / ${cohort.hash || '설정 미기록'} · 청산 ${cohort.sold}건`;
+        return `<option value="${escapeHtml(cohort.key)}"${cohort.key === _overseasTradeCohort ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+    }).join('');
+    const cohortNote = _overseasTradeCohort === 'ALL' && cohorts.length > 1
+        ? '여러 전략·버전·설정이 합산되어 있습니다.'
+        : selectedCohort && (!selectedCohort.version || !selectedCohort.hash)
+            ? '버전 또는 설정이 미기록되어 현행 전략 성과로 확정할 수 없습니다.' : '';
 
     const canceled = Number(summary.canceled_trades) || 0;
     // 취소분은 total 에서 이미 빠져 있다(성과 분모 오염 방지) — 별도로만 밝힌다.
@@ -669,8 +726,17 @@ function _renderOverseasTrades() {
         <div class="card">
             <h3>USD 성과 요약 <span style="color:#aaa;font-size:0.85rem;">비용 0.25%/side 반영</span></h3>
             <div class="sub-nav-container">${tabs}</div>
+            <div class="form-row">
+                <label for="overseas-trade-cohort">버전 / 설정</label>
+                <select id="overseas-trade-cohort" style="max-width:100%;min-width:0;">
+                    <option value="ALL">전체 버전·설정</option>${cohortOptions}
+                </select>
+            </div>
+            ${cohortNote ? `<p data-cohort-note>${cohortNote}</p>` : ''}
             <p>총 ${_formatNumber(summary.total_trades)}건 · 청산 ${_formatNumber(summary.sold_trades)}건
-               · 승률 ${Number(summary.win_rate) || 0}% · 평균 수익률 ${Number(summary.avg_return) || 0}%${canceledNote}</p>
+               · 승률 ${winRate} · 평균 수익률 ${avgReturn}${canceledNote}</p>
+            ${noClosedCohort ? '<p>선택한 버전·설정의 청산 기록이 없습니다.</p>' : ''}
+            <p style="color:#aaa;">청산 기록(부분청산 포함) 기준 통계입니다.</p>
         </div>
         ${sections.map(({ status, title, rows }) => `
         <div class="card" data-trade-section="${status}">
@@ -695,6 +761,9 @@ function _renderOverseasTrades() {
     });
     resultDiv.querySelectorAll('[data-trade-strategy]').forEach(button => {
         button.addEventListener('click', () => _selectOverseasTradeStrategy(button.dataset.tradeStrategy));
+    });
+    resultDiv.querySelector('#overseas-trade-cohort').addEventListener('change', event => {
+        _selectOverseasTradeCohort(event.target.value);
     });
     if (typeof ValuationBadge !== 'undefined') ValuationBadge.attachToRows(resultDiv, 'overseas');
 }
