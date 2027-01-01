@@ -605,10 +605,10 @@ test("즐겨찾기 자동 갱신 실패는 보고 있던 목록을 지우지 않
 
 // USD 거래 원장 — 원화 원장(/api/virtual/*)과 분리돼 있어 성과 요약을 볼 화면이 여기뿐이다.
 
-function tradesResponse(summary, trades) {
+function tradesResponse(summary, trades, entry_performance = null) {
   return {
     ok: true,
-    json: async () => ({ rt_cd: "0", data: { summary, trades } }),
+    json: async () => ({ rt_cd: "0", data: { summary, trades, entry_performance } }),
   };
 }
 
@@ -1288,7 +1288,7 @@ test("미국장 거래가 많으면 표마다 따로 페이지를 나눈다", as
 
 /* ── 누적 평균 수익률 차트 ── */
 
-async function makeYieldWindow({ trades = LEDGER, chartLibrary = true, panel = true, benchmark = [] } = {}) {
+async function makeYieldWindow({ trades = LEDGER, chartLibrary = true, panel = true, benchmark = [], entryPerformance = null } = {}) {
   const window = makeWindow();
   const charts = [];
   if (panel) {
@@ -1302,14 +1302,14 @@ async function makeYieldWindow({ trades = LEDGER, chartLibrary = true, panel = t
       destroy() { this.destroyed = true; }
     };
   }
-  const state = { trades, benchmark, benchmarkUrls: [] };
+  const state = { trades, benchmark, benchmarkUrls: [], entryPerformance };
   window.fetchWithTimeout = async (url) => {
     if (url.includes("/api/market-mode")) return { ok: true, json: async () => ({ enabled_market_modes: ["overseas_us"] }) };
     if (url.includes("/api/overseas/benchmark")) {
       state.benchmarkUrls.push(url);
       return { ok: true, json: async () => ({ rt_cd: state.benchmark.length ? "0" : "1", msg1: "", data: state.benchmark }) };
     }
-    return tradesResponse(LEDGER_SUMMARY, state.trades);
+    return tradesResponse(LEDGER_SUMMARY, state.trades, state.entryPerformance);
   };
   await window.loadOverseasTrades();
   await new Promise((done) => setTimeout(done, 0));
@@ -1497,6 +1497,68 @@ test("선택 옵션의 버전과 설정 텍스트는 HTML로 실행되지 않는
   assert(!result.querySelector("img"), "버전·설정 정보는 HTML로 삽입하면 안 됨");
   pickCohort(window, RSI, bad, 'a"b<c');
   assert(symbols("HOLD") === "AAPL", "특수문자 조합도 정확히 고를 수 있어야 함");
+});
+
+
+/* ── 진입 단위 성과: 서버가 확인한 완료 진입만 차트와 승률에 사용 ── */
+const ENTRY_PARTS = [
+  tradeRow({ id: 1, entry_id: 1, source: RSI, symbol: "AAPL", strategy_version: "2", config_hash: "entry-a",
+    status: "SOLD", qty: 9, buy_price: 100, sell_price: 80, return_rate: -20.45, sell_date: "2026-08-17 23:00:00" }),
+  tradeRow({ id: 2, entry_id: 1, source: RSI, symbol: "AAPL", strategy_version: "2", config_hash: "entry-a",
+    status: "SOLD", qty: 1, buy_price: 100, sell_price: 120, return_rate: 19.45, sell_date: "2026-08-14 23:00:00" }),
+];
+const CLOSED_ENTRY = {
+  entry_id: 1, source: RSI, symbol: "AAPL", exchange: "NASD", strategy_version: "2", config_hash: "entry-a",
+  status: "SOLD", qty: 10, return_rate: -16.46, net_profit: -164.6, sell_date: "2026-08-17 23:00:00",
+};
+
+test("분할 청산 행이 두 개여도 완료 진입 하나로 승률과 차트를 계산한다", async () => {
+  const { window, charts } = await makeYieldWindow({
+    trades: ENTRY_PARTS, entryPerformance: { closed_entries: [CLOSED_ENTRY] },
+  });
+  const summary = window.document.querySelector("[data-entry-summary]").textContent.replace(/\s+/g, " ");
+  assert(summary.includes("총 1건 · 완료 1건") && summary.includes("승률 0%"),
+    "한 진입의 이익 분할과 손실 분할을 별도 거래로 세면 안 됨");
+  assert(summary.includes("평균 수익률 -16.46%"), "수량·비용을 반영한 진입 수익률이어야 함");
+  const all = charts.at(-1).data.datasets.find(d => d.label === "전체");
+  assert(points(all) === JSON.stringify([[utcDay(2026, 8, 17), -16.46]]), "최종 청산일에 진입을 한 번만 집계해야 함");
+  assert(window.document.querySelector("[data-row-summary]"), "기존 행 통계는 참고용으로 유지해야 함");
+});
+
+test("부분 매도 후 보유 잔량이 남으면 완료 승률과 차트에서 제외한다", async () => {
+  const trades = [ { ...ENTRY_PARTS[0], status: "HOLD", sell_date: null }, ENTRY_PARTS[1] ];
+  const { window } = await makeYieldWindow({ trades, entryPerformance: { closed_entries: [] } });
+  const text = window.document.querySelector("[data-entry-summary]").textContent;
+  assert(text.includes("완료 0건") && text.includes("승률 —"), "잔량 보유를 완료 거래로 세면 안 됨");
+  assert(text.includes("보유 중 1건"), "진입 하나가 보유 중임을 보여야 함");
+  assert(window.document.getElementById("overseas-yield-chart").textContent.includes("완료 진입이 없"),
+    "확정되지 않은 진입의 이익으로 차트를 그리면 안 됨");
+});
+
+test("과거 진입 미연결 행은 참고 통계만 남기고 진입 표본에 섞지 않는다", async () => {
+  const { window } = await makeYieldWindow({
+    trades: ENTRY_PARTS.map(t => ({ ...t, entry_id: 0 })),
+    entryPerformance: { closed_entries: [] },
+  });
+  const text = window.document.querySelector("[data-entry-summary]").textContent;
+  assert(text.includes("완료 0건") && text.includes("미연결 2행 제외"), "과거 분할 관계를 추정하면 안 됨");
+  assert(window.document.querySelector('[data-trade-section="SOLD"] tbody').textContent.includes("AAPL"),
+    "집계 제외가 과거 거래 삭제가 되어서는 안 됨");
+});
+
+test("진입 기준 성과에도 기존 버전·설정 필터를 동일하게 적용한다", async () => {
+  const otherPart = { ...ENTRY_PARTS[0], id: 3, entry_id: 3, config_hash: "entry-b" };
+  const otherEntry = { ...CLOSED_ENTRY, entry_id: 3, config_hash: "entry-b", return_rate: 3, net_profit: 3 };
+  const { window, charts } = await makeYieldWindow({
+    trades: [...ENTRY_PARTS, otherPart],
+    entryPerformance: { closed_entries: [CLOSED_ENTRY, otherEntry] },
+  });
+  pickCohort(window, RSI, "2", "entry-a");
+  const text = window.document.querySelector("[data-entry-summary]").textContent;
+  assert(text.includes("완료 1건") && text.includes("-16.46%"), "다른 설정의 완료 진입을 합산하면 안 됨");
+  const datasets = charts.at(-1).data.datasets;
+  assert(datasets.length === 1 && datasets[0].data.at(-1).y === -16.46,
+    "차트도 선택한 진입 단위 수익률만 그려야 함");
 });
 
 await run();

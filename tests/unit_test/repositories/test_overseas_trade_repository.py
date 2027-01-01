@@ -335,3 +335,85 @@ async def test_log_sell_async_forwards_source(tmp_path):
 
     assert result.sold_qty == 3
     assert repo.get_holds()[0]["source"] == "manual"
+
+
+# ── 진입 단위 성과: 부분청산 행으로 승률 표본을 늘리지 않는다 ──
+
+def test_entry_id_survives_multiple_partial_sells_and_restart(tmp_path):
+    path = str(tmp_path / "entry.db")
+    repo = OverseasTradeRepository(db_path=path)
+    repo.log_buy("AAPL", OverseasExchange.NASD, 100, 10, source="strategy")
+    entry_id = repo.get_holds()[0]["entry_id"]
+    repo.log_sell("AAPL", 110, qty=2)
+    repo._db.close()
+    repo = OverseasTradeRepository(db_path=path)
+    repo.log_sell("AAPL", 105, qty=3)
+    repo.log_sell("AAPL", 90)
+    assert {row["entry_id"] for row in repo.get_all_trades()} == {entry_id}
+    performance = repo.get_entry_performance()
+    assert performance["summary"]["closed_entries"] == 1
+    assert performance["summary"]["win_rate"] == 0
+    assert performance["summary"]["avg_return"] == pytest.approx(-2.0)
+    assert len(performance["closed_entries"]) == 1
+    assert performance["closed_entries"][0]["qty"] == 10
+
+
+def test_partly_open_entry_is_not_a_completed_trade(repo):
+    repo.log_buy("AAPL", OverseasExchange.NASD, 100, 10)
+    repo.log_sell("AAPL", 110, qty=1)
+    summary = repo.get_entry_performance()["summary"]
+    assert summary["total_entries"] == 1
+    assert summary["open_entries"] == 1
+    assert summary["closed_entries"] == 0
+
+
+def test_same_symbol_and_timestamp_buys_are_separate_entries(repo):
+    repo.log_buy("AAPL", OverseasExchange.NASD, 100, 2)
+    repo.log_buy("AAPL", OverseasExchange.NASD, 100, 2)
+    assert len({row["entry_id"] for row in repo.get_holds()}) == 2
+    repo.log_sell("AAPL", 110)
+    assert repo.get_entry_performance()["summary"]["closed_entries"] == 2
+
+
+def test_canceled_entry_is_excluded_from_completed_performance(repo):
+    repo.log_buy("AAPL", OverseasExchange.NASD, 100, 2)
+    repo.mark_canceled(repo.get_holds()[0]["id"])
+    summary = repo.get_entry_performance()["summary"]
+    assert summary["total_entries"] == 0
+    assert summary["closed_entries"] == 0
+    assert summary["canceled_entries"] == 1
+
+
+def test_legacy_unlinked_rows_are_not_guessed_as_entries(repo):
+    repo.log_buy("AAPL", OverseasExchange.NASD, 100, 2)
+    repo.log_sell("AAPL", 110)
+    with repo._db:
+        repo._db.execute("UPDATE overseas_trades SET entry_id=0")
+    performance = repo.get_entry_performance()
+    assert performance["summary"]["closed_entries"] == 0
+    assert performance["summary"]["unlinked_rows"] == 1
+    assert repo.get_summary()["sold_trades"] == 1
+
+
+def test_closed_entry_preserves_cohort_and_completion_date(repo):
+    repo.log_buy("AAPL", OverseasExchange.NASD, 100, 2, source="RSI",
+                 config_hash="abc", strategy_version="2")
+    repo.log_sell("AAPL", 105, qty=1)
+    repo.log_sell("AAPL", 110)
+    entry = repo.get_entry_performance()["closed_entries"][0]
+    assert (entry["source"], entry["config_hash"], entry["strategy_version"]) == ("RSI", "abc", "2")
+    assert entry["sell_date"] == max(t["sell_date"] for t in repo.get_all_trades())
+    assert entry["return_rate"] == pytest.approx(6.98125)
+
+
+def test_existing_db_migration_does_not_invent_entry_links(tmp_path):
+    path = str(tmp_path / "legacy-entry.db")
+    original = OverseasTradeRepository(db_path=path)
+    original.log_buy("AAPL", OverseasExchange.NASD, 100, 2)
+    original.log_sell("AAPL", 110)
+    original._db.execute("ALTER TABLE overseas_trades DROP COLUMN entry_id")
+    original._db.commit()
+    original._db.close()
+    migrated = OverseasTradeRepository(db_path=path)
+    assert migrated.get_all_trades()[0]["entry_id"] == 0
+    assert migrated.get_entry_performance()["summary"]["unlinked_rows"] == 1

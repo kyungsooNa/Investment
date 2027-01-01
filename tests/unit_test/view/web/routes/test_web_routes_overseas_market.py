@@ -261,6 +261,9 @@ async def test_trades_returns_summary_and_rows(web_client, mock_web_ctx):
         ledger.get_all_trades.return_value = [
             {"symbol": "AAPL", "status": "SOLD", "return_rate": 9.48},
         ]
+        ledger.get_entry_performance.return_value = {
+            "summary": {"closed_entries": 0, "unlinked_rows": 1}, "closed_entries": [],
+        }
         mock_web_ctx.overseas_trade_repository = ledger
 
         response = web_client.get("/api/overseas/trades")
@@ -270,6 +273,8 @@ async def test_trades_returns_summary_and_rows(web_client, mock_web_ctx):
         assert body["rt_cd"] == "0"
         assert body["data"]["summary"]["win_rate"] == 100.0
         assert body["data"]["trades"][0]["symbol"] == "AAPL"
+        assert body["data"]["entry_performance"]["summary"]["unlinked_rows"] == 1
+        ledger.get_entry_performance.assert_called_once_with(ledger.get_all_trades.return_value)
 
 
 async def test_trades_requires_overseas_enabled(web_client, mock_web_ctx):

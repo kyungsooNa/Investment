@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS overseas_trades (
     source      TEXT    NOT NULL DEFAULT '',
     order_no    TEXT    NOT NULL DEFAULT '',
     config_hash TEXT    NOT NULL DEFAULT '',
-    strategy_version TEXT NOT NULL DEFAULT ''
+    strategy_version TEXT NOT NULL DEFAULT '',
+    entry_id INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_overseas_trades_symbol_status
     ON overseas_trades(symbol, status);
@@ -83,7 +84,7 @@ CREATE TABLE IF NOT EXISTS overseas_sell_fill_lots (
 _COLUMNS = (
     "id", "symbol", "exchange", "currency", "buy_date", "buy_price", "qty",
     "sell_date", "sell_price", "return_rate", "status", "reason", "source",
-    "order_no", "config_hash", "strategy_version",
+    "order_no", "config_hash", "strategy_version", "entry_id",
 )
 
 
@@ -117,6 +118,7 @@ class OverseasTradeRepository:
             "order_no": "TEXT NOT NULL DEFAULT ''",
             "config_hash": "TEXT NOT NULL DEFAULT ''",
             "strategy_version": "TEXT NOT NULL DEFAULT ''",
+            "entry_id": "INTEGER NOT NULL DEFAULT 0",
         }
         with self._lock, self._db:
             for column, definition in additions.items():
@@ -138,7 +140,7 @@ class OverseasTradeRepository:
         어느 lot 이 미체결인지 구분할 수 없다.
         """
         with self._lock, self._db:
-            self._db.execute(
+            cur = self._db.execute(
                 "INSERT INTO overseas_trades "
                 "(symbol, exchange, currency, buy_date, buy_price, qty, status, source, "
                 "order_no, config_hash, strategy_version) "
@@ -154,6 +156,10 @@ class OverseasTradeRepository:
                     str(config_hash or ""),
                     str(strategy_version or ""),
                 ),
+            )
+            self._db.execute(
+                "UPDATE overseas_trades SET entry_id=? WHERE id=?",
+                (cur.lastrowid, cur.lastrowid),
             )
 
     def log_sell(self, symbol: str, price, qty: int | None = None, reason: str = "",
@@ -223,13 +229,13 @@ class OverseasTradeRepository:
                     "INSERT INTO overseas_trades "
                     "(symbol, exchange, currency, buy_date, buy_price, qty, sell_date, "
                     "sell_price, return_rate, status, reason, source, order_no, config_hash, "
-                    "strategy_version) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'SOLD', ?, ?, ?, ?, ?)",
+                    "strategy_version, entry_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'SOLD', ?, ?, ?, ?, ?, ?)",
                     (
                         row["symbol"], row["exchange"], row["currency"], row["buy_date"],
                         row["buy_price"], take, sold_date, sell_price, rate, reason,
                         row["source"], row["order_no"], row["config_hash"],
-                        row["strategy_version"],
+                        row["strategy_version"], row["entry_id"],
                     ),
                 )
             if sell_order_id is not None:
@@ -438,6 +444,60 @@ class OverseasTradeRepository:
             "win_rate": round(wins / len(returns) * 100, 2),
             "avg_return": round(sum(returns) / len(returns), 2),
             "canceled_trades": canceled,
+        }
+
+
+    def get_entry_performance(self, trades: list[dict] | None = None) -> dict:
+        """명시적인 진입 ID만 집계한다. 잔량이 있는 진입은 완료 거래에서 제외한다."""
+        rows = self.get_all_trades() if trades is None else trades
+        groups: dict[int, list[dict]] = {}
+        unlinked = 0
+        for row in rows:
+            entry_id = int(row.get("entry_id") or 0)
+            if entry_id <= 0:
+                unlinked += 1
+                continue
+            groups.setdefault(entry_id, []).append(row)
+
+        closed = []
+        open_entries = canceled_entries = 0
+        fee = US_COMMISSION_PCT_PER_SIDE / 100
+        for entry_id, parts in groups.items():
+            if any(row["status"] == "HOLD" for row in parts):
+                open_entries += 1
+                continue
+            sold = [row for row in parts if row["status"] == "SOLD"]
+            if not sold:
+                canceled_entries += 1
+                continue
+            qty = sum(row["qty"] for row in sold)
+            buy_value = sum(row["buy_price"] * row["qty"] for row in sold)
+            sell_value = sum(row["sell_price"] * row["qty"] for row in sold)
+            if buy_value <= 0:
+                continue
+            net_profit = sell_value - buy_value - (buy_value + sell_value) * fee
+            closed.append({
+                "entry_id": entry_id,
+                "symbol": parts[0]["symbol"], "exchange": parts[0]["exchange"],
+                "source": parts[0]["source"],
+                "strategy_version": parts[0]["strategy_version"],
+                "config_hash": parts[0]["config_hash"],
+                "buy_date": parts[0]["buy_date"],
+                "sell_date": max(row["sell_date"] or "" for row in sold),
+                "qty": qty, "net_profit": net_profit,
+                "return_rate": net_profit / buy_value * 100,
+                "status": "SOLD",
+            })
+        count = len(closed)
+        return {
+            "summary": {
+                "total_entries": len(groups) - canceled_entries,
+                "closed_entries": count, "open_entries": open_entries,
+                "canceled_entries": canceled_entries, "unlinked_rows": unlinked,
+                "win_rate": round(sum(row["net_profit"] > 0 for row in closed) / count * 100, 2) if count else 0.0,
+                "avg_return": round(sum(row["return_rate"] for row in closed) / count, 2) if count else 0.0,
+            },
+            "closed_entries": closed,
         }
 
     # ---- 계산 ----
