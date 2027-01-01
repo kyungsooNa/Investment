@@ -86,6 +86,7 @@ async def test_partial_fill_uses_actual_price_and_is_idempotent_after_restart(se
     sold = [t for t in s.repo.get_all_trades() if t["status"] == "SOLD"]
     assert [(t["qty"], t["sell_price"]) for t in sold] == [(1, 108)]
     assert s.repo.get_entry_performance()["summary"]["closed_entries"] == 0
+    assert s.repo.get_entry_performance()["summary"]["avg_net_profit"] is None
     s.repo._db.close()
     s.repo = OverseasTradeRepository(db_path=s.path)
     await _reconcile(s, "1", "108")
@@ -98,7 +99,11 @@ async def test_partial_fill_uses_actual_price_and_is_idempotent_after_restart(se
     assert sum(t["qty"] * t["sell_price"] for t in sold) == pytest.approx(327)
     assert all(t["return_rate"] == s.repo.calculate_return(100, 109) for t in sold)
     assert len({t["entry_id"] for t in sold}) == 1
-    assert s.repo.get_entry_performance()["summary"]["closed_entries"] == 1
+    summary = s.repo.get_entry_performance()["summary"]
+    assert summary["closed_entries"] == 1
+    assert summary["net_profit"] == pytest.approx(25.4325)
+    assert summary["avg_net_profit"] == pytest.approx(25.4325)
+    assert summary["profit_factor"] is None
     assert s.repo.get_pending_sell_orders() == []
 
 

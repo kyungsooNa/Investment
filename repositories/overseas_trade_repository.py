@@ -461,6 +461,7 @@ class OverseasTradeRepository:
             groups.setdefault(entry_id, []).append(row)
 
         closed = []
+        profits = []
         open_entries = canceled_entries = 0
         fee = Decimal(str(US_COMMISSION_PCT_PER_SIDE)) / 100
         for entry_id, parts in groups.items():
@@ -477,6 +478,7 @@ class OverseasTradeRepository:
             if buy_value <= 0:
                 continue
             net_profit = sell_value - buy_value - (buy_value + sell_value) * fee
+            profits.append(net_profit)
             closed.append({
                 "entry_id": entry_id,
                 "symbol": parts[0]["symbol"], "exchange": parts[0]["exchange"],
@@ -490,6 +492,9 @@ class OverseasTradeRepository:
                 "status": "SOLD",
             })
         count = len(closed)
+        gross_profit = sum((profit for profit in profits if profit > 0), Decimal(0))
+        gross_loss = -sum((profit for profit in profits if profit < 0), Decimal(0))
+        net_profit = gross_profit - gross_loss
         # 퍼센트 표시는 화면의 Math.round와 맞추고 금액 계산은 Decimal로 유지한다.
         def display_rate(value):
             return math.floor(value * 100 + 0.5) / 100
@@ -501,6 +506,10 @@ class OverseasTradeRepository:
                 "canceled_entries": canceled_entries, "unlinked_rows": unlinked,
                 "win_rate": display_rate(sum(row["net_profit"] > 0 for row in closed) * 100 / count) if count else 0.0,
                 "avg_return": display_rate(sum(row["return_rate"] for row in closed) / count) if count else 0.0,
+                "net_profit": float(net_profit),
+                "avg_net_profit": float(net_profit / count) if count else None,
+                "gross_profit": float(gross_profit), "gross_loss": float(gross_loss),
+                "profit_factor": float(gross_profit / gross_loss) if gross_loss else None,
             },
             "closed_entries": closed,
         }
