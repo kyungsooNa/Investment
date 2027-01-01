@@ -107,10 +107,14 @@ async def get_overseas_trades():
     if ledger is None:
         raise HTTPException(status_code=503, detail="미국주식 거래 원장이 준비되지 않았습니다.")
 
+    trades = ledger.get_all_trades()
     return {
         "rt_cd": "0",
         "msg1": "미국주식 거래 기록 조회 성공",
-        "data": {"summary": ledger.get_summary(), "trades": ledger.get_all_trades()},
+        "data": {
+            "summary": ledger.get_summary(), "trades": trades,
+            "entry_performance": ledger.get_entry_performance(trades),
+        },
     }
 
 

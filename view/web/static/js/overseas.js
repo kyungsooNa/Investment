@@ -483,10 +483,41 @@ function _overseasTradeCohorts(trades) {
     return [...groups.values()].sort((a, b) => a.key.localeCompare(b.key));
 }
 
-function _overseasSelectedTrades() {
-    return _overseasLedger.trades.filter(trade =>
+function _overseasFilterTrades(trades) {
+    return trades.filter(trade =>
         (_overseasTradeStrategy === 'ALL' || (trade.source || '') === _overseasTradeStrategy)
         && (_overseasTradeCohort === 'ALL' || _overseasCohortKey(trade) === _overseasTradeCohort));
+}
+
+function _overseasSelectedTrades() {
+    return _overseasFilterTrades(_overseasLedger.trades);
+}
+
+function _overseasPerformanceTrades() {
+    const entries = _overseasLedger.entry_performance?.closed_entries;
+    return Array.isArray(entries) ? _overseasFilterTrades(entries) : _overseasSelectedTrades();
+}
+
+function _overseasEntrySummary(trades, entries) {
+    const groups = new Map();
+    let unlinked = 0;
+    trades.forEach(trade => {
+        const entryId = Number(trade.entry_id) || 0;
+        if (entryId <= 0) {
+            unlinked += 1;
+            return;
+        }
+        if (!groups.has(entryId)) groups.set(entryId, []);
+        groups.get(entryId).push(trade);
+    });
+    const parts = [...groups.values()];
+    const canceled = parts.filter(rows => rows.every(row => row.status === 'CANCELED')).length;
+    const summary = _overseasStrategySummary(entries);
+    return {
+        total: groups.size - canceled, closed: entries.length,
+        open: parts.filter(rows => rows.some(row => row.status === 'HOLD')).length,
+        unlinked, win_rate: summary.win_rate, avg_return: summary.avg_return,
+    };
 }
 
 function _selectOverseasTradeCohort(key) {
@@ -569,7 +600,7 @@ function _overseasBenchmarkDataset(days) {
 }
 
 async function _loadOverseasBenchmark() {
-    const points = _overseasYieldPoints(_overseasLedger.trades);
+    const points = _overseasYieldPoints(_overseasLedger.entry_performance?.closed_entries || _overseasLedger.trades);
     const note = document.getElementById('overseas-yield-note');
     if (!note || !points.length) return;
     try {
@@ -599,7 +630,7 @@ function _renderOverseasYieldChart() {
     if (!container) return;
     document.getElementById('overseas-yield-panel').style.display = '';
 
-    const trades = _overseasSelectedTrades();
+    const trades = _overseasPerformanceTrades();
     const visibleSource = _overseasTradeCohort === 'ALL'
         ? _overseasTradeStrategy : (trades[0]?.source || '');
     // 전체 원장의 출처 순서로 색을 고정해 설정을 바꿔도 같은 전략의 색을 유지한다.
@@ -619,8 +650,10 @@ function _renderOverseasYieldChart() {
         && (visibleSource === 'ALL' || source === visibleSource));
 
     if (!datasets.length || typeof window.Chart !== 'function') {
+        const emptyLabel = Array.isArray(_overseasLedger.entry_performance?.closed_entries)
+            ? '완료 진입이 없어 표시할 차트가 없습니다.' : '매도 완료된 거래가 없어 표시할 차트가 없습니다.';
         container.innerHTML = `<div class="virtual-chart-empty">${datasets.length
-            ? '차트를 불러오지 못했습니다.' : '매도 완료된 거래가 없어 표시할 차트가 없습니다.'}</div>`;
+            ? '차트를 불러오지 못했습니다.' : emptyLabel}</div>`;
         return;
     }
 
@@ -695,12 +728,21 @@ function _renderOverseasTrades() {
     const trades = _overseasSelectedTrades();
     const summary = isAll && _overseasTradeCohort === 'ALL'
         ? _overseasLedger.summary : _overseasStrategySummary(trades);
+    const entryMode = Array.isArray(_overseasLedger.entry_performance?.closed_entries);
+    const entries = entryMode ? _overseasPerformanceTrades() : [];
+    const entrySummary = entryMode ? _overseasEntrySummary(trades, entries) : null;
+    const completedByCohort = new Map();
+    if (entryMode) _overseasLedger.entry_performance.closed_entries.forEach(entry => {
+        const key = _overseasCohortKey(entry);
+        completedByCohort.set(key, (completedByCohort.get(key) || 0) + 1);
+    });
     const selectedCohort = cohorts.find(cohort => cohort.key === _overseasTradeCohort);
     const noClosedCohort = selectedCohort && !summary.sold_trades;
     const winRate = noClosedCohort ? '—' : `${Number(summary.win_rate) || 0}%`;
     const avgReturn = noClosedCohort ? '—' : `${Number(summary.avg_return) || 0}%`;
     const cohortOptions = cohorts.map(cohort => {
-        const label = `${_overseasSourceLabel(cohort.source)} · ${cohort.version ? 'v' + cohort.version : '버전 미기록'} / ${cohort.hash || '설정 미기록'} · 청산 ${cohort.sold}건`;
+        const countLabel = entryMode ? `완료 진입 ${completedByCohort.get(cohort.key) || 0}건` : `청산 ${cohort.sold}건`;
+        const label = `${_overseasSourceLabel(cohort.source)} · ${cohort.version ? 'v' + cohort.version : '버전 미기록'} / ${cohort.hash || '설정 미기록'} · ${countLabel}`;
         return `<option value="${escapeHtml(cohort.key)}"${cohort.key === _overseasTradeCohort ? ' selected' : ''}>${escapeHtml(label)}</option>`;
     }).join('');
     const cohortNote = _overseasTradeCohort === 'ALL' && cohorts.length > 1
@@ -733,10 +775,19 @@ function _renderOverseasTrades() {
                 </select>
             </div>
             ${cohortNote ? `<p data-cohort-note>${cohortNote}</p>` : ''}
+            ${entrySummary ? `<div data-entry-summary>
+                <p>진입 기준 · 총 ${entrySummary.total}건 · 완료 ${entrySummary.closed}건
+                   · 승률 ${entrySummary.closed ? entrySummary.win_rate + '%' : '—'}
+                   · 평균 수익률 ${entrySummary.closed ? entrySummary.avg_return + '%' : '—'}</p>
+                <p>보유 중 ${entrySummary.open}건 · 진입 미연결 ${entrySummary.unlinked}행 제외</p>
+                ${entrySummary.unlinked ? '<p>미연결 과거 기록은 기존 청산 행 통계에 보존됩니다.</p>' : ''}
+                ${entrySummary.closed ? '' : '<p>완료 진입이 없습니다.</p>'}
+            </div><details data-row-summary><summary>기존 청산 행 통계(참고)</summary>` : ''}
             <p>총 ${_formatNumber(summary.total_trades)}건 · 청산 ${_formatNumber(summary.sold_trades)}건
                · 승률 ${winRate} · 평균 수익률 ${avgReturn}${canceledNote}</p>
             ${noClosedCohort ? '<p>선택한 버전·설정의 청산 기록이 없습니다.</p>' : ''}
             <p style="color:#aaa;">청산 기록(부분청산 포함) 기준 통계입니다.</p>
+            ${entrySummary ? '</details>' : ''}
         </div>
         ${sections.map(({ status, title, rows }) => `
         <div class="card" data-trade-section="${status}">
@@ -800,7 +851,7 @@ async function loadOverseasTrades() {
             return;
         }
 
-        _overseasLedger = { summary, trades };
+        _overseasLedger = { summary, trades, entry_performance: data.entry_performance || null };
         _renderOverseasTrades();
         _renderOverseasYieldChart();
         void _loadOverseasBenchmark();
