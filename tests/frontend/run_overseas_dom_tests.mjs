@@ -1561,4 +1561,62 @@ test("진입 기준 성과에도 기존 버전·설정 필터를 동일하게 �
     "차트도 선택한 진입 단위 수익률만 그려야 함");
 });
 
+test("승률이 높아도 완료 진입의 USD 순손익과 수익계수는 손실을 드러낸다", async () => {
+  const entries = [
+    { ...CLOSED_ENTRY, entry_id: 1, net_profit: 9.475, return_rate: 9.475 },
+    { ...CLOSED_ENTRY, entry_id: 2, net_profit: 9.475, return_rate: 9.475 },
+    { ...CLOSED_ENTRY, entry_id: 3, net_profit: -50.375, return_rate: -50.375 },
+  ];
+  const trades = entries.map(entry => ({ ...ENTRY_PARTS[0], id: entry.entry_id, entry_id: entry.entry_id }));
+  const { window } = await makeYieldWindow({ trades, entryPerformance: { closed_entries: entries } });
+  const summary = window.document.querySelector("[data-entry-summary]");
+  assert(summary.textContent.includes("승률 66.67%"), "승률만 보면 이익으로 오인할 표본이어야 함");
+  const profit = summary.querySelector("[data-entry-profit]");
+  assert(profit, "진입 기준 USD 손익이 보여야 함");
+  assert(profit.textContent.includes("순손익 $-31.43"), "수량·비용을 반영한 총손익이어야 함");
+  assert(profit.textContent.includes("진입당 평균손익 $-10.48"), "완료 진입 수로 나누어야 함");
+  assert(profit.textContent.includes("수익계수(PF) 0.38"), "순이익 합계를 순손실 절댓값 합계로 나누어야 함");
+  assert(summary.textContent.includes("환전·SEC/TAF 비용 미반영"), "commission-only 비용 범위를 밝혀야 함");
+});
+
+test("USD 손익과 수익계수는 전략과 버전·설정 필터에 맞춰 다시 집계한다", async () => {
+  const entries = [
+    { ...CLOSED_ENTRY, net_profit: 10, config_hash: "entry-a" },
+    { ...CLOSED_ENTRY, entry_id: 2, net_profit: -20, config_hash: "entry-b" },
+    { ...CLOSED_ENTRY, entry_id: 3, source: VBO, net_profit: 100 },
+  ];
+  const trades = entries.map(entry => ({ ...ENTRY_PARTS[0], ...entry, id: entry.entry_id }));
+  const { window, pick } = await makeYieldWindow({ trades, entryPerformance: { closed_entries: entries } });
+  const profitText = () => window.document.querySelector("[data-entry-profit]")?.textContent || "";
+  assert(profitText().includes("순손익 $90.00") && profitText().includes("수익계수(PF) 5.50"), "전체 완료 진입만 합산해야 함");
+  pick("RSI2Pullback");
+  assert(profitText().includes("순손익 $-10.00") && profitText().includes("진입당 평균손익 $-5.00")
+    && profitText().includes("수익계수(PF) 0.50"), "다른 전략의 이익을 섞으면 안 됨");
+  pickCohort(window, RSI, "2", "entry-a");
+  assert(profitText().includes("순손익 $10.00") && profitText().includes("— (손실 없음)"), "손실이 없는 설정을 무한대 PF로 표시하면 안 됨");
+  pickCohort(window, RSI, "2", "entry-b");
+  assert(profitText().includes("순손익 $-20.00") && profitText().includes("수익계수(PF) 0.00"), "손실만 있으면 PF는 실제 0이어야 함");
+});
+
+test("완료 진입이 없으면 USD 성과를 0달러 이익으로 표시하지 않는다", async () => {
+  const { window } = await makeYieldWindow({
+    trades: [{ ...ENTRY_PARTS[0], status: "HOLD" }, ENTRY_PARTS[1]],
+    entryPerformance: { closed_entries: [] },
+  });
+  const text = window.document.querySelector("[data-entry-profit]")?.textContent || "";
+  assert(text.includes("순손익 —") && text.includes("진입당 평균손익 —") && text.includes("수익계수(PF) —"),
+    "보유 잔량과 미연결 행은 완료 손익 표본에서 제외해야 함");
+  assert(!text.includes("$0.00") && !text.includes("Infinity") && !text.includes("NaN"), "빈 표본을 성과로 오해하게 해서는 안 됨");
+});
+
+test("본전 진입은 평균손익 0달러이며 손실 없는 PF는 계산하지 않는다", async () => {
+  const { window } = await makeYieldWindow({
+    trades: ENTRY_PARTS,
+    entryPerformance: { closed_entries: [{ ...CLOSED_ENTRY, net_profit: 0, return_rate: 0 }] },
+  });
+  const text = window.document.querySelector("[data-entry-profit]")?.textContent || "";
+  assert(text.includes("순손익 $0.00") && text.includes("진입당 평균손익 $0.00")
+    && text.includes("수익계수(PF) — (손실 없음)"), "본전 표본과 빈 표본은 구분해야 함");
+});
+
 await run();

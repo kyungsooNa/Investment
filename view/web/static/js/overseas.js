@@ -513,10 +513,16 @@ function _overseasEntrySummary(trades, entries) {
     const parts = [...groups.values()];
     const canceled = parts.filter(rows => rows.every(row => row.status === 'CANCELED')).length;
     const summary = _overseasStrategySummary(entries);
+    const profits = entries.map(entry => Number(entry.net_profit));
+    const grossProfit = profits.filter(profit => profit > 0).reduce((sum, profit) => sum + profit, 0);
+    const grossLoss = -profits.filter(profit => profit < 0).reduce((sum, profit) => sum + profit, 0);
+    const netProfit = grossProfit - grossLoss;
     return {
         total: groups.size - canceled, closed: entries.length,
         open: parts.filter(rows => rows.some(row => row.status === 'HOLD')).length,
         unlinked, win_rate: summary.win_rate, avg_return: summary.avg_return,
+        net_profit: netProfit, avg_net_profit: entries.length ? netProfit / entries.length : null,
+        profit_factor: grossLoss ? grossProfit / grossLoss : null,
     };
 }
 
@@ -779,6 +785,12 @@ function _renderOverseasTrades() {
                 <p>진입 기준 · 총 ${entrySummary.total}건 · 완료 ${entrySummary.closed}건
                    · 승률 ${entrySummary.closed ? entrySummary.win_rate + '%' : '—'}
                    · 평균 수익률 ${entrySummary.closed ? entrySummary.avg_return + '%' : '—'}</p>
+                <p data-entry-profit>순손익 ${entrySummary.closed ? _formatUsd(entrySummary.net_profit) : '—'}
+                   · 진입당 평균손익 ${entrySummary.closed ? _formatUsd(entrySummary.avg_net_profit) : '—'}
+                   · 수익계수(PF) ${entrySummary.profit_factor === null
+                       ? (entrySummary.closed ? '— (손실 없음)' : '—') : entrySummary.profit_factor.toFixed(2)}</p>
+                <p class="small">완료 진입의 순이익 합계 ÷ 순손실 절댓값 합계 = PF.
+                   환전·SEC/TAF 비용 미반영. 계좌 수익률이 아닌 완료 진입의 실현손익입니다.</p>
                 <p>보유 중 ${entrySummary.open}건 · 진입 미연결 ${entrySummary.unlinked}행 제외</p>
                 ${entrySummary.unlinked ? '<p>미연결 과거 기록은 기존 청산 행 통계에 보존됩니다.</p>' : ''}
                 ${entrySummary.closed ? '' : '<p>완료 진입이 없습니다.</p>'}

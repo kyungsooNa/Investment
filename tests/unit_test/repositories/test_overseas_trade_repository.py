@@ -439,3 +439,62 @@ def test_entry_win_rate_rounding_matches_the_screen(repo):
         repo.log_buy(symbol, OverseasExchange.NASD, 100, 1)
         repo.log_sell(symbol, 110 if index == 0 else 90)
     assert repo.get_entry_performance()["summary"]["win_rate"] == 3.13
+
+
+def test_entry_profit_metrics_can_be_negative_despite_a_high_win_rate(repo):
+    for symbol, sell_price in [("WIN1", 110), ("WIN2", 110), ("LOSS", 50)]:
+        repo.log_buy(symbol, OverseasExchange.NASD, 100, 1)
+        repo.log_sell(symbol, sell_price)
+    summary = repo.get_entry_performance()["summary"]
+    assert summary["win_rate"] == 66.67
+    assert summary["net_profit"] == pytest.approx(-31.425)
+    assert summary["avg_net_profit"] == pytest.approx(-10.475)
+    assert summary["gross_profit"] == pytest.approx(18.95)
+    assert summary["gross_loss"] == pytest.approx(50.375)
+    assert summary["profit_factor"] == pytest.approx(18.95 / 50.375)
+
+
+@pytest.mark.parametrize("sell_price, net_profit, profit_factor", [
+    (None, 0, None), (110, 9.475, None), (90, -10.475, 0), (40.1, 0, None),
+])
+def test_entry_profit_metrics_handle_empty_lossless_and_break_even_samples(
+    repo, sell_price, net_profit, profit_factor,
+):
+    if sell_price is not None:
+        repo.log_buy("AAPL", OverseasExchange.NASD, 39.9 if sell_price == 40.1 else 100, 1)
+        repo.log_sell("AAPL", sell_price)
+    summary = repo.get_entry_performance()["summary"]
+    assert summary["net_profit"] == pytest.approx(net_profit)
+    assert summary["avg_net_profit"] == (None if sell_price is None else pytest.approx(net_profit))
+    assert summary["profit_factor"] == profit_factor
+
+
+def test_entry_profit_metrics_net_partial_exits_before_computing_profit_factor(repo):
+    repo.log_buy("AAPL", OverseasExchange.NASD, 100, 10)
+    repo.log_sell("AAPL", 110, qty=2)
+    repo.log_sell("AAPL", 105, qty=3)
+    repo.log_sell("AAPL", 90)
+    summary = repo.get_entry_performance()["summary"]
+    assert summary["net_profit"] == pytest.approx(-19.9625)
+    assert summary["gross_profit"] == 0
+    assert summary["gross_loss"] == pytest.approx(19.9625)
+    assert summary["profit_factor"] == 0
+
+
+def test_entry_profit_metrics_exclude_open_canceled_and_unlinked_entries(repo):
+    repo.log_buy("CLOSED", OverseasExchange.NASD, 100, 2)
+    repo.log_sell("CLOSED", 110)
+    repo.log_buy("OPEN", OverseasExchange.NASD, 100, 2)
+    repo.log_sell("OPEN", 150, qty=1)
+    repo.log_buy("CANCEL", OverseasExchange.NASD, 100, 1)
+    repo.mark_canceled(next(t["id"] for t in repo.get_holds() if t["symbol"] == "CANCEL"))
+    repo.log_buy("LEGACY", OverseasExchange.NASD, 100, 1)
+    repo.log_sell("LEGACY", 500)
+    with repo._db:
+        repo._db.execute("UPDATE overseas_trades SET entry_id=0 WHERE symbol='LEGACY'")
+    summary = repo.get_entry_performance()["summary"]
+    assert summary["closed_entries"] == 1
+    assert summary["net_profit"] == pytest.approx(18.95)
+    assert summary["avg_net_profit"] == pytest.approx(18.95)
+    assert summary["gross_loss"] == 0
+    assert summary["profit_factor"] is None
