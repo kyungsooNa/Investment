@@ -290,11 +290,11 @@ class OverseasIntradayStrategyBase:
             "peak_price": self._f(held.get("peak_price")) or entry,
         }
         pending_exit = held.get("pending_exit")
-        if isinstance(pending_exit, dict) and pending_exit.get("order_no"):
+        if isinstance(pending_exit, dict) and pending_exit:
             restored["pending_exit"] = dict(pending_exit)
-        if held.get("order_no"):
+        if held.get("order_no") or held.get("pending_fill"):
             restored.update(self._order_fields(
-                str(held["order_no"]), int(self._f(held.get("order_qty"))) or qty,
+                str(held.get("order_no") or ""), int(self._f(held.get("order_qty"))) or qty,
                 str(held.get("order_limit") or ""), bool(held.get("pending_fill")),
             ))
             if held.get("entry_canceled"):
@@ -324,7 +324,7 @@ class OverseasIntradayStrategyBase:
                     "peak_price": held.get("peak_price"),
                     **({k: held.get(k) for k in ("order_no", "order_qty", "order_limit",
                                                  "pending_fill")}
-                       if held.get("order_no") else {}),
+                       if held.get("order_no") or held.get("pending_fill") else {}),
                     **({"entry_canceled": True} if held.get("entry_canceled") else {}),
                     **({"pending_exit": held["pending_exit"]}
                        if held.get("pending_exit") else {}),
@@ -512,6 +512,12 @@ class OverseasIntradayStrategyBase:
         })
         return False
 
+    @staticmethod
+    def _is_would_be_order(report) -> bool:
+        """주문번호 부재만으로는 시뮬레이션인지 판단할 수 없다."""
+        raw = report if isinstance(report, dict) else getattr(report, "raw", None)
+        return isinstance(raw, dict) and raw.get("would_be") is True
+
     async def _enter(
         self, code: str, price: float, setup: Dict[str, Any],
     ) -> Optional[Dict[str, Any]]:
@@ -548,13 +554,17 @@ class OverseasIntradayStrategyBase:
             "entry_date": self._session_date or "", "peak_price": price,
         }
         # 브로커 주문번호가 있으면 실제 접수된 지정가다 — 체결은 체결내역으로 확인한다.
-        # would-be(주문번호 없음)는 종전처럼 접수 즉시 보유로 본다.
+        # 명시적인 would-be만 즉시 보유로 본다. 주문번호 누락은 체결 미확인 상태로 유지한다.
         report = getattr(resp, "data", None)
-        order_no = str(getattr(report, "broker_order_no", "") or "")
-        if order_no:
+        order_no = str(getattr(report, "broker_order_no", "") or "").strip()
+        if order_no or not self._is_would_be_order(report):
             self._positions[code].update(self._order_fields(
                 order_no, qty, str(getattr(report, "limit_price", "") or price), True,
             ))
+            if not order_no:
+                self._logger.warning({"event": f"{self.EVENT_PREFIX}_entry_order_unknown",
+                                      "strategy": self.STRATEGY_NAME, "code": code,
+                                      "detail": "주문번호 누락 — 브로커 주문내역 확인 필요; 추가 주문 보류"})
         self._entered_today.add(code)
         self._persist_state()
         return signal
@@ -595,13 +605,17 @@ class OverseasIntradayStrategyBase:
         signal["realized_pct"] = (filled_price / entry - 1) * 100.0 if entry > 0 else 0.0
         # 브로커 주문번호가 있으면 접수일 뿐이다 — 체결 확인 전까지 보유를 지우지 않는다.
         report = getattr(resp, "data", None)
-        order_no = str(getattr(report, "broker_order_no", "") or "")
-        if order_no:
+        order_no = str(getattr(report, "broker_order_no", "") or "").strip()
+        if order_no or not self._is_would_be_order(report):
             held["pending_exit"] = {
                 "order_no": order_no, "qty": held["qty"], "reason": reason,
                 "limit": str(getattr(report, "limit_price", "") or filled_price),
                 "date": self._session_date or "",
             }
+            if not order_no:
+                self._logger.warning({"event": f"{self.EVENT_PREFIX}_exit_order_unknown",
+                                      "strategy": self.STRATEGY_NAME, "code": code,
+                                      "detail": "주문번호 누락 — 브로커 주문내역 확인 필요; 재매도 보류"})
         else:
             self._positions.pop(code, None)
         self._persist_state()
@@ -623,9 +637,12 @@ class OverseasIntradayStrategyBase:
         """접수된 청산 주문을 체결내역으로 정리한다.
 
         반환: "closed"(전량 체결), "waiting"(조회 불명/취소 거부),
-        "open"(확인된 잔량을 새 가격으로 청산). 전일 DAY 주문은 취소 없이 대사한다.
+        "open"(확인된 잔량을 새 가격으로 청산). 주문번호가 없으면 대기한다.
+        전일 DAY 주문은 취소 없이 대사한다.
         """
         pending = held["pending_exit"]
+        if not pending.get("order_no"):
+            return "waiting"
         sell_qty = int(pending.get("qty") or held["qty"])
         filled = await self._lookup_filled(
             code, pending["order_no"], held["exchange"], pending.get("date") or "")
@@ -674,12 +691,15 @@ class OverseasIntradayStrategyBase:
     async def _settle_pending_fill(self, code: str, held: Dict[str, Any], *, closing: bool) -> bool:
         """미확정 진입을 체결내역으로 정리한다. False 면 매도할 보유가 없다(정리·보류).
 
+        - 주문번호 누락: 브로커 주문내역 확인 전까지 추가 주문 없이 대기한다.
         - 조회 실패(None): 취소 확정 후에는 최종 체결수량 확인까지 보유를 유지하며 대기한다.
           그 외에는 종전처럼 주문 수량을 보유로 본다 — 실제 보유의 손절을 멈추지 않는다.
         - 전량 체결: 확정. 전일 주문(DAY 만료): 체결분만 확정, 0주면 정리.
         - 당일 미완: `closing`(손절/청산 시점)이면 잔량을 취소하고 체결분만 남긴다.
           취소가 거부되면 그 사이 체결됐을 수 있어 보유를 유지하고 다음 틱에 다시 본다.
         """
+        if not held.get("order_no"):
+            return False
         filled = await self._lookup_filled(
             code, held["order_no"], held["exchange"], held.get("entry_date") or "")
         if filled is None:

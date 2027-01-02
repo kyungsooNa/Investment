@@ -3,7 +3,7 @@
 모의계좌 실주문에서 매도 지정가 접수를 체결로 보고 보유를 지우면, 급락 구간처럼
 지정가가 체결되지 않을 때 계좌엔 주식이 남는데 전략은 잊는다(손절 없는 방치).
 브로커 주문번호가 있는 청산은 `pending_exit` 로 두고 다음 틱에 체결내역으로 확인한다.
-미완이면 잔량을 취소하고 새 폴링가로 다시 청산한다. 조회 실패는 종전처럼 청산 완료로 본다.
+미완이면 잔량을 취소하고 새 폴링가로 다시 청산한다. 조회 실패·주문번호 누락은 보류한다.
 """
 import json
 from types import SimpleNamespace
@@ -226,3 +226,47 @@ async def test_unknown_fill_after_cancel_waits_then_resends_confirmed_remainder(
     await s.service.on_price("AAA", 98.0)
     s.orders.cancel_order.assert_awaited_once()
     assert s.orders.place_exit.await_args.kwargs["qty"] == 2
+
+
+@pytest.mark.parametrize("report", [None, {}, {"would_be": False}, _sell_report(order_no=""),
+                                  _sell_report(order_no="   ")])
+async def test_exit_without_order_number_keeps_position_without_duplicate_orders(report):
+    s = _svc()
+    s.orders.place_exit.return_value = _ok(report)
+    await s.service.prepare_session("20260512")
+    await s.service.on_price("AAA", 106.0)
+    await s.service.on_price("AAA", 102.0)
+
+    assert _held(s)["pending_exit"]["order_no"] == ""
+    assert await s.service.on_price("AAA", 101.0) is None
+    assert await s.service.close_all(reason="eod") == []
+    assert s.orders.place_exit.await_count == 1
+    s.orders.cancel_order.assert_not_awaited()
+    s.orders.get_order_filled_qty.assert_not_awaited()
+
+
+async def test_exit_without_order_number_stays_pending_after_restart(tmp_path):
+    state = tmp_path / "vbo.json"
+    first = _svc(state)
+    first.orders.place_exit.return_value = _ok(_sell_report(order_no=""))
+    await first.service.prepare_session("20260512")
+    await first.service.on_price("AAA", 106.0)
+    await first.service.on_price("AAA", 102.0)
+    await first.service.flush_state()
+
+    second = _svc(state)
+    await second.service.prepare_session("20260513")
+    assert await second.service.on_price("AAA", 101.0) is None
+    assert _held(second)["pending_exit"]["order_no"] == ""
+    second.orders.place_exit.assert_not_awaited()
+
+
+async def test_explicit_would_be_report_can_close_without_order_number():
+    s = _svc()
+    report = _sell_report(order_no="")
+    report.raw = {"would_be": True}
+    s.orders.place_exit.return_value = _ok(report)
+    await s.service.prepare_session("20260512")
+    await s.service.on_price("AAA", 106.0)
+    await s.service.on_price("AAA", 102.0)
+    assert _held(s) is None

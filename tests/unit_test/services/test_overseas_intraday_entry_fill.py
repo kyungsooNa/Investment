@@ -44,7 +44,7 @@ def _svc(state_file=None, *, filled=0, qty=3, order_no="0001"):
     ]))
     orders = MagicMock()
     orders.place_entry = AsyncMock(return_value=_ok(_report(qty, order_no)))
-    orders.place_exit = AsyncMock(return_value=_ok({"would_be": False}))
+    orders.place_exit = AsyncMock(return_value=_ok({"would_be": True}))
     orders.get_order_filled_qty = AsyncMock(return_value=filled)
     orders.cancel_order = AsyncMock(return_value=_ok())
     sizing = MagicMock()
@@ -307,3 +307,39 @@ async def test_prepare_failure_clears_stale_watch_and_allows_fresh_retry():
     assert await s.service.prepare_session("20260513") == 1
     assert await s.service.on_price("AAA", 106.0) is None
     assert (await s.service.on_price("AAA", 206.0))["date"] == "20260513"
+
+
+@pytest.mark.parametrize("order_no", ["", "   "])
+async def test_entry_without_order_number_is_not_assumed_filled(order_no):
+    s = await _entered(order_no=order_no)
+    assert s.service.get_state()["positions"]["AAA"]["pending_fill"] is True
+
+    assert await s.service.on_price("AAA", 102.0) is None
+    assert await s.service.close_all(reason="eod") == []
+    s.orders.get_order_filled_qty.assert_not_awaited()
+    s.orders.cancel_order.assert_not_awaited()
+    s.orders.place_exit.assert_not_awaited()
+    assert s.orders.place_entry.await_count == 1
+
+
+async def test_entry_without_order_number_stays_pending_after_restart(tmp_path):
+    state = tmp_path / "vbo.json"
+    first = await _entered(state_file=state, order_no="")
+    await first.service.flush_state()
+
+    second = _svc(state, filled=3)
+    await second.service.prepare_session("20260513")
+    assert await second.service.on_price("AAA", 102.0) is None
+    assert second.service.get_state()["positions"]["AAA"]["pending_fill"] is True
+    second.orders.place_exit.assert_not_awaited()
+    second.orders.get_order_filled_qty.assert_not_awaited()
+
+
+async def test_explicit_would_be_report_can_confirm_entry_without_order_number():
+    s = _svc(order_no="")
+    s.orders.place_entry.return_value.data.raw = {"would_be": True}
+    await s.service.prepare_session("20260512")
+    await s.service.on_price("AAA", 106.0)
+    await s.service.on_price("AAA", 107.0)
+    assert not s.service.get_state()["positions"]["AAA"].get("pending_fill")
+    s.orders.get_order_filled_qty.assert_not_awaited()
