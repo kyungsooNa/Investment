@@ -198,3 +198,112 @@ async def test_expired_partial_entry_from_previous_day_keeps_filled_qty(tmp_path
 
     held = second.service.get_state()["positions"]["AAA"]
     assert (held["qty"], held["pending_fill"]) == (2, False)
+
+
+@pytest.mark.parametrize("before_cancel, after_cancel", [(0, 1), (0, 3), (1, 2), (2, 3)])
+async def test_entry_fill_during_cancel_is_rechecked_before_selling(before_cancel, after_cancel):
+    s = await _entered()
+    # on_price 조회 → 손절 직전 조회 → 취소 응답 후 최종 조회.
+    s.orders.get_order_filled_qty = AsyncMock(side_effect=[before_cancel, before_cancel, after_cancel])
+
+    action = await s.service.on_price("AAA", 102.0)
+
+    assert action["exit_reason"] == "stop"
+    assert s.orders.place_exit.await_args.kwargs["qty"] == after_cancel
+    s.orders.cancel_order.assert_awaited_once()
+
+
+async def test_unknown_entry_fill_after_cancel_waits_without_reselling_or_recanceling():
+    s = await _entered()
+    s.orders.get_order_filled_qty = AsyncMock(side_effect=[0, 0, None, None, 2])
+
+    assert await s.service.on_price("AAA", 102.0) is None
+    held = s.service.get_state()["positions"]["AAA"]
+    assert held["pending_fill"] is True
+    s.orders.place_exit.assert_not_awaited()
+
+    assert await s.service.on_price("AAA", 101.0) is None
+    s.orders.place_exit.assert_not_awaited()
+    s.orders.cancel_order.assert_awaited_once()
+
+    assert (await s.service.on_price("AAA", 100.0))["exit_reason"] == "stop"
+    assert s.orders.place_exit.await_args.kwargs["qty"] == 2
+    s.orders.cancel_order.assert_awaited_once()
+
+
+async def test_canceled_entry_with_unknown_fill_is_recovered_after_restart(tmp_path):
+    state = tmp_path / "vbo.json"
+    first = await _entered(state_file=state)
+    first.orders.get_order_filled_qty = AsyncMock(side_effect=[0, 0, None])
+    assert await first.service.on_price("AAA", 102.0) is None
+    await first.service.flush_state()
+
+    second = _svc(state, filled=2)
+    await second.service.prepare_session("20260512")
+    action = await second.service.on_price("AAA", 101.0)
+
+    assert action["exit_reason"] == "stop"
+    assert second.orders.place_exit.await_args.kwargs["qty"] == 2
+    second.orders.cancel_order.assert_not_awaited()
+
+
+async def test_eod_rechecks_entry_fill_after_cancel_before_selling():
+    s = await _entered()
+    s.orders.get_order_filled_qty = AsyncMock(side_effect=[1, 2])
+
+    actions = await s.service.close_all(reason="eod")
+
+    assert actions[0]["exit_reason"] == "eod"
+    assert s.orders.place_exit.await_args.kwargs["qty"] == 2
+    s.orders.cancel_order.assert_awaited_once()
+
+
+async def test_prepare_failure_after_restart_does_not_treat_today_entry_as_expired(tmp_path):
+    state = tmp_path / "vbo.json"
+    first = await _entered(state_file=state)
+    await first.service.flush_state()
+    second = _svc(state, filled=1)
+    second.service._candidate_service.get_candidates.side_effect = RuntimeError("candidate unavailable")
+
+    with pytest.raises(RuntimeError):
+        await second.service.prepare_session("20260512")
+    action = await second.service.on_price("AAA", 102.0)
+
+    assert action["exit_reason"] == "stop"
+    second.orders.cancel_order.assert_awaited_once()
+    assert second.orders.cancel_order.await_args.kwargs["qty"] == 2
+    assert second.orders.place_exit.await_args.kwargs["qty"] == 1
+
+
+async def test_prepare_failure_on_next_day_still_expires_yesterday_entry(tmp_path):
+    s = await _entered(state_file=tmp_path / "vbo.json")
+    await s.service.flush_state()
+    s.service._candidate_service.get_candidates.side_effect = RuntimeError("candidate unavailable")
+
+    with pytest.raises(RuntimeError):
+        await s.service.prepare_session("20260513")
+    assert await s.service.on_price("AAA", 102.0) is None
+
+    assert s.service.get_state()["positions"] == {}
+    s.orders.cancel_order.assert_not_awaited()
+    s.orders.place_exit.assert_not_awaited()
+
+
+async def test_prepare_failure_clears_stale_watch_and_allows_fresh_retry():
+    s = _svc()
+    await s.service.prepare_session("20260512")
+    candidates = s.service._candidate_service.get_candidates
+    candidates.side_effect = RuntimeError("candidate unavailable")
+
+    with pytest.raises(RuntimeError):
+        await s.service.prepare_session("20260513")
+    assert await s.service.on_price("AAA", 106.0) is None
+    s.orders.place_entry.assert_not_awaited()
+
+    candidates.side_effect = None
+    s.service._sqs.get_recent_daily_ohlcv.return_value = _ok([
+        _bar("20260512", 200, 210, 200, 205), _bar("20260513", 200, 201, 199, 200),
+    ])
+    assert await s.service.prepare_session("20260513") == 1
+    assert await s.service.on_price("AAA", 106.0) is None
+    assert (await s.service.on_price("AAA", 206.0))["date"] == "20260513"

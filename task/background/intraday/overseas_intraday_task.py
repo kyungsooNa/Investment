@@ -221,6 +221,8 @@ class OverseasIntradayTask(SchedulableTask):
             if self._last_eod_date != today:
                 exits = 0
                 for svc in self._strategies:
+                    if svc.EOD_EXIT:
+                        await self._safe(svc, svc.restore_session(today), "eod_restore")
                     actions = await self._safe(svc, svc.close_all(reason="eod"), "eod_exit")
                     exits += len(actions or [])
                 self._last_eod_date = today

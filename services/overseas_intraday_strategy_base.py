@@ -169,9 +169,7 @@ class OverseasIntradayStrategyBase:
             return len(self._watch)
         self._empty_attempts += 1
 
-        if self._restored_date != trade_date:
-            await self._restore_state(trade_date)
-            self._restored_date = trade_date
+        await self.restore_session(trade_date)
 
         ex = exchange or self._default_exchange
         candidates = await self._candidate_service.get_candidates(
@@ -210,6 +208,16 @@ class OverseasIntradayStrategyBase:
         return len(watch)
 
     # ── 상태 영속화 (P0-1) ──────────────────────────────────────────────
+
+    async def restore_session(self, trade_date: str) -> None:
+        """후보 조회 없이 보유와 주문 날짜를 복원한다. 마감 직전 재기동 청산에도 사용한다."""
+        if self._restored_date != trade_date:
+            await self._restore_state(trade_date)
+            self._restored_date = trade_date
+        # 후보 조회가 실패해도 보유 주문은 오늘 기준으로 대사한다. 전일 셋업은 재사용하지 않는다.
+        if self._session_date != trade_date:
+            self._session_date = trade_date
+            self._watch = {}
 
     async def _restore_state(self, trade_date: str) -> None:
         """저장된 포지션/진입이력을 복원한다.
@@ -289,6 +297,8 @@ class OverseasIntradayStrategyBase:
                 str(held["order_no"]), int(self._f(held.get("order_qty"))) or qty,
                 str(held.get("order_limit") or ""), bool(held.get("pending_fill")),
             ))
+            if held.get("entry_canceled"):
+                restored["entry_canceled"] = True
         return restored
 
     @staticmethod
@@ -315,6 +325,7 @@ class OverseasIntradayStrategyBase:
                     **({k: held.get(k) for k in ("order_no", "order_qty", "order_limit",
                                                  "pending_fill")}
                        if held.get("order_no") else {}),
+                    **({"entry_canceled": True} if held.get("entry_canceled") else {}),
                     **({"pending_exit": held["pending_exit"]}
                        if held.get("pending_exit") else {}),
                 }
@@ -663,7 +674,8 @@ class OverseasIntradayStrategyBase:
     async def _settle_pending_fill(self, code: str, held: Dict[str, Any], *, closing: bool) -> bool:
         """미확정 진입을 체결내역으로 정리한다. False 면 매도할 보유가 없다(정리·보류).
 
-        - 조회 실패(None): 종전처럼 주문 수량을 보유로 본다 — 실제 보유의 손절을 멈추지 않는다.
+        - 조회 실패(None): 취소 확정 후에는 최종 체결수량 확인까지 보유를 유지하며 대기한다.
+          그 외에는 종전처럼 주문 수량을 보유로 본다 — 실제 보유의 손절을 멈추지 않는다.
         - 전량 체결: 확정. 전일 주문(DAY 만료): 체결분만 확정, 0주면 정리.
         - 당일 미완: `closing`(손절/청산 시점)이면 잔량을 취소하고 체결분만 남긴다.
           취소가 거부되면 그 사이 체결됐을 수 있어 보유를 유지하고 다음 틱에 다시 본다.
@@ -671,15 +683,15 @@ class OverseasIntradayStrategyBase:
         filled = await self._lookup_filled(
             code, held["order_no"], held["exchange"], held.get("entry_date") or "")
         if filled is None:
-            return True
+            return not held.get("entry_canceled")
         order_qty = int(held.get("order_qty") or held["qty"])
         if filled >= order_qty:
             self._confirm_fill(code, held, order_qty)
             return True
         expired = bool(held.get("entry_date")) and held.get("entry_date") != self._session_date
-        if not expired and not closing:
+        if not expired and not closing and not held.get("entry_canceled"):
             return True
-        if not expired:
+        if not expired and not held.get("entry_canceled"):
             resp = await self._orders.cancel_order(
                 code=code, order_no=held["order_no"], exchange=held["exchange"],
                 qty=order_qty - filled, limit_price=held.get("order_limit") or "",
@@ -691,8 +703,15 @@ class OverseasIntradayStrategyBase:
                     "order_qty": order_qty, "msg": getattr(resp, "msg1", ""),
                 })
                 return False
+            # 취소 응답 전 추가 체결이 생길 수 있다. 취소 사실을 먼저 저장하고 재조회한다.
+            held["entry_canceled"] = True
+            self._persist_state()
+            filled = await self._lookup_filled(
+                code, held["order_no"], held["exchange"], held.get("entry_date") or "")
+            if filled is None:
+                return False
         if filled > 0:
-            self._confirm_fill(code, held, filled)
+            self._confirm_fill(code, held, min(filled, order_qty))
             return True
         self._positions.pop(code, None)
         self._persist_state()
@@ -706,6 +725,7 @@ class OverseasIntradayStrategyBase:
     def _confirm_fill(self, code: str, held: Dict[str, Any], qty: int) -> None:
         held["qty"] = qty
         held["pending_fill"] = False
+        held.pop("entry_canceled", None)
         self._persist_state()
         self._logger.info({"event": f"{self.EVENT_PREFIX}_entry_filled",
                            "strategy": self.STRATEGY_NAME, "code": code, "qty": qty,

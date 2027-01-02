@@ -46,6 +46,7 @@ def _task(*, now=None, operating=True, trading_day=True, early_close=False, watc
     us_mcs.get_close_time_str = MagicMock(return_value="13:00" if early_close else "16:00")
 
     vbo = MagicMock()
+    vbo.restore_session = AsyncMock()
     vbo.prepare_session = AsyncMock(return_value=len(watch))
     vbo.watch_codes = MagicMock(return_value=list(watch))
     vbo.on_price = AsyncMock(return_value=None)
@@ -522,6 +523,7 @@ async def test_suspend_and_resume_toggle_state():
 def _strategy(name, watch):
     svc = MagicMock()
     svc.STRATEGY_NAME = name
+    svc.restore_session = AsyncMock()
     svc.prepare_session = AsyncMock(return_value=len(watch))
     svc.watch_codes = MagicMock(return_value=list(watch))
     svc.on_price = AsyncMock(return_value=None)
