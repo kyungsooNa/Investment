@@ -46,8 +46,8 @@ def _svc(state_file):
     indicator = MagicMock()
     indicator.calc_adx_sync = MagicMock(return_value={"adx": 30.0, "adx_rising": True})
     orders = MagicMock()
-    orders.place_entry = AsyncMock(return_value=_ok({"ok": True}))
-    orders.place_exit = AsyncMock(return_value=_ok({"ok": True}))
+    orders.place_entry = AsyncMock(return_value=_ok({"would_be": True}))
+    orders.place_exit = AsyncMock(return_value=_ok({"would_be": True}))
     calendar = MagicMock()
     calendar.get_close_time_str.return_value = "16:00"
     clock = MagicMock()
@@ -224,7 +224,7 @@ async def test_eod_exit_retries_with_aggressive_price_when_rejected(tmp_path):
 
     s.orders.place_exit = AsyncMock(side_effect=[
         ResCommonResponse(rt_cd=ErrorCode.API_ERROR.value, msg1="거부", data=None),
-        _ok({"ok": True}),
+        _ok({"would_be": True}),
     ])
 
     actions = await s.service.close_all(reason="eod")
@@ -263,7 +263,7 @@ async def test_stop_exit_also_retries(tmp_path):
 
     s.orders.place_exit = AsyncMock(side_effect=[
         ResCommonResponse(rt_cd=ErrorCode.API_ERROR.value, msg1="거부", data=None),
-        _ok({"ok": True}),
+        _ok({"would_be": True}),
     ])
 
     action = await s.service.on_price("AAA", 95.0, volume=900_000)
